@@ -1,8 +1,21 @@
 # AURION — Personal AI Desktop Companion
 
-A Windows desktop assistant built with **Tauri 2 + Rust** and a **React/TypeScript** UI. Status: early development (Milestone 1).
+A Windows desktop assistant built with **Tauri 2 + Rust** and a **React/TypeScript** UI.
+Type a command such as `open github`, `open notepad` or `open folder D:\work`, and AURION opens it, showing its state (Idle, Listening, Processing, Speaking, Error) and always reporting exactly what happened.
 
-Design: [docs/superpowers/specs/2026-12-02-aurion-design.md](docs/superpowers/specs/2026-12-02-aurion-design.md)
+**Status:** Milestone 1 (walking skeleton). Typed commands only; voice, LLM chat and the VS Code explainer come in later milestones. See the [design](docs/superpowers/specs/2026-12-02-aurion-design.md) and [architecture](docs/architecture.md).
+
+## What works today
+
+| You type | AURION does |
+|---|---|
+| `open notepad`, `launch calculator` | Starts an app from the allowlist |
+| `open github`, `go to youtube`, `open example.org` | Opens the site in your browser (http/https only) |
+| `open folder D:\work`, `open the D:\work folder` | Opens the folder in Explorer |
+| `open file D:\notes.txt` | Opens the file (programs and scripts such as `.exe`, `.bat`, `.ps1` are refused) |
+| `cancel`, `stop`, `never mind` | Returns to Idle |
+
+Anything it doesn't understand, or that fails the safety checks, is reported as a clear error. Every command is recorded in `%APPDATA%\dev.aurion.desktop\audit.jsonl`.
 
 ## Setup (Windows 11)
 
@@ -12,12 +25,39 @@ Design: [docs/superpowers/specs/2026-12-02-aurion-design.md](docs/superpowers/sp
    If PowerShell blocks `npm`/`pnpm` ("running scripts is disabled"), use the `.cmd` forms (`npm.cmd`, `pnpm.cmd`) instead of changing your execution policy.
 4. Check: `rustc --version; cargo --version; pnpm.cmd --version`
 
-## Build and test
+## Run
+
+```powershell
+pnpm.cmd -C ui install
+pnpm.cmd -C ui tauri dev
+```
+
+The window hides to the system tray when closed; use the tray menu's **Quit** to exit.
+
+## Test
 
 ```powershell
 cargo test --workspace
-pnpm.cmd -C ui install
 pnpm.cmd -C ui test
+pnpm.cmd -C ui lint
 ```
 
+`cargo run -p aurion-core --example smoke` is a manual acceptance check that really opens a browser tab, Notepad and Explorer using the real Windows adapter.
+
 CI runs `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, `pnpm lint` and `pnpm test` on every pull request.
+
+## Project layout
+
+```
+crates/contracts   shared types (Rust is the source of truth; TypeScript is generated)
+crates/router      text -> Intent (deterministic)
+crates/safety      Intent -> Action validation, allowlists, audit log
+crates/actions     executes Actions through an OS adapter
+crates/core        state machine and the command pipeline
+src-tauri          Tauri shell: window, tray, commands
+ui                 React panel
+```
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). License: [MIT](LICENSE).

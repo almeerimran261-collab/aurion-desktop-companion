@@ -1,7 +1,9 @@
-//! Safety layer: validates intents into actions. (The audit log is added in Task 9.)
+//! Safety layer: validates intents into actions and records an audit log.
 
+pub mod audit;
 pub mod config;
 pub mod validate;
 
+pub use audit::{AuditEntry, AuditLog};
 pub use config::SafetyConfig;
 pub use validate::{validate, SafetyError};

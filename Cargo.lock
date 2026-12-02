@@ -100,6 +100,10 @@ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 name = "aurion-app"
 version = "0.1.0"
 dependencies = [
+ "actions",
+ "aurion-core",
+ "contracts",
+ "safety",
  "tauri",
  "tauri-build",
 ]
@@ -108,7 +112,12 @@ dependencies = [
 name = "aurion-core"
 version = "0.1.0"
 dependencies = [
+ "actions",
  "contracts",
+ "router",
+ "safety",
+ "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
 ]
 
@@ -2606,6 +2615,8 @@ name = "safety"
 version = "0.1.0"
 dependencies = [
  "contracts",
+ "serde",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.21",
 ]

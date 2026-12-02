@@ -8,3 +8,10 @@ license.workspace = true
 [dependencies]
 contracts = { path = "../contracts" }
 thiserror = "2"
+router = { path = "../router" }
+safety = { path = "../safety" }
+actions = { path = "../actions" }
+
+[dev-dependencies]
+tempfile = "3"
+serde_json = "1"

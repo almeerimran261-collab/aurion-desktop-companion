@@ -33,7 +33,11 @@ fn main() {
     for (command, should_succeed) in cases {
         let result = assistant.submit(command);
         let succeeded = matches!(result, ActionResult::Ok { .. });
-        let verdict = if succeeded == should_succeed { "PASS" } else { "FAIL" };
+        let verdict = if succeeded == should_succeed {
+            "PASS"
+        } else {
+            "FAIL"
+        };
         if succeeded != should_succeed {
             failures += 1;
         }

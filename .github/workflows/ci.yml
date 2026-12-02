@@ -18,7 +18,14 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
       - name: Generated TypeScript types are up to date
-        run: git diff --exit-code ui/src/generated
+        shell: pwsh
+        run: |
+          # `git diff` ignores new untracked files, so use `git status` to catch those too.
+          $changes = git status --porcelain -- ui/src/generated
+          if ($changes) {
+            Write-Error "ui/src/generated is out of date. Run 'cargo test -p contracts' and commit the result:`n$changes"
+            exit 1
+          }
 
   ui:
     runs-on: windows-latest
@@ -34,4 +41,5 @@ jobs:
           cache-dependency-path: ui/pnpm-lock.yaml
       - run: pnpm -C ui install --frozen-lockfile
       - run: pnpm -C ui lint
+      - run: pnpm -C ui typecheck
       - run: pnpm -C ui test

@@ -287,3 +287,120 @@ fn audit_write_failure_does_not_hide_action_result() {
     assert!(matches!(result, ActionResult::Ok { .. }), "{result:?}");
     assert_eq!(f.assistant.state(), AssistantState::Idle);
 }
+
+/// An OS adapter whose Nth `launch` blocks until released; `open_url` always fails.
+struct GatedOs {
+    started: std::sync::mpsc::Sender<usize>,
+    gates: Vec<Mutex<std::sync::mpsc::Receiver<()>>>,
+    next: std::sync::atomic::AtomicUsize,
+}
+
+impl OsAdapter for GatedOs {
+    fn launch(&self, _exe: &Path) -> io::Result<()> {
+        let index = self.next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.started.send(index).unwrap();
+        self.gates[index].lock().unwrap().recv().unwrap();
+        Ok(())
+    }
+    fn open_path(&self, _path: &Path) -> io::Result<()> {
+        Ok(())
+    }
+    fn open_url(&self, _url: &str) -> io::Result<()> {
+        Err(io::Error::from(io::ErrorKind::NotFound))
+    }
+}
+
+struct Gates {
+    started: std::sync::mpsc::Receiver<usize>,
+    release: Vec<std::sync::mpsc::Sender<()>>,
+}
+
+fn gated(count: usize) -> (GatedOs, Gates) {
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let (mut release, mut gates) = (Vec::new(), Vec::new());
+    for _ in 0..count {
+        let (tx, rx) = std::sync::mpsc::channel();
+        release.push(tx);
+        gates.push(Mutex::new(rx));
+    }
+    let os = GatedOs {
+        started: started_tx,
+        gates,
+        next: std::sync::atomic::AtomicUsize::new(0),
+    };
+    (
+        os,
+        Gates {
+            started: started_rx,
+            release,
+        },
+    )
+}
+
+fn finished_count(events: &Events) -> usize {
+    events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|e| matches!(e, AssistantEvent::Finished { .. }))
+        .count()
+}
+
+#[test]
+fn cancelled_command_finishing_late_does_not_overwrite_a_later_failure() {
+    let (os, gates) = gated(1);
+    let f = fixture(os);
+    let first = {
+        let a = Arc::clone(&f.assistant);
+        std::thread::spawn(move || a.submit("open notepad"))
+    };
+    gates.started.recv().unwrap();
+
+    f.assistant.cancel();
+    assert_eq!(f.assistant.state(), AssistantState::Idle);
+    let second = f.assistant.submit("open github");
+    assert!(matches!(second, ActionResult::Failed { .. }), "{second:?}");
+    assert_eq!(f.assistant.state(), AssistantState::Error);
+
+    gates.release[0].send(()).unwrap();
+    first.join().unwrap();
+
+    assert_eq!(f.assistant.state(), AssistantState::Error);
+    assert_eq!(
+        finished_count(&f.events),
+        1,
+        "only the second command finishes"
+    );
+}
+
+#[test]
+fn cancelled_command_finishing_late_does_not_end_a_running_one() {
+    let (os, gates) = gated(2);
+    let f = fixture(os);
+    let first = {
+        let a = Arc::clone(&f.assistant);
+        std::thread::spawn(move || a.submit("open notepad"))
+    };
+    gates.started.recv().unwrap();
+
+    f.assistant.cancel();
+    let second = {
+        let a = Arc::clone(&f.assistant);
+        std::thread::spawn(move || a.submit("open notepad"))
+    };
+    gates.started.recv().unwrap();
+    assert_eq!(f.assistant.state(), AssistantState::Processing);
+
+    gates.release[0].send(()).unwrap();
+    first.join().unwrap();
+    assert_eq!(
+        f.assistant.state(),
+        AssistantState::Processing,
+        "the cancelled command must not end the new one"
+    );
+
+    gates.release[1].send(()).unwrap();
+    second.join().unwrap();
+    assert_eq!(f.assistant.state(), AssistantState::Idle);
+    assert_eq!(finished_count(&f.events), 1);
+}

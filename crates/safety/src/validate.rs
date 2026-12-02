@@ -10,10 +10,17 @@ use thiserror::Error;
 
 use crate::config::SafetyConfig;
 
-/// Files with these extensions would run code when "opened", so they are never opened.
-const BLOCKED_EXTENSIONS: &[&str] = &[
-    "exe", "bat", "cmd", "com", "ps1", "vbs", "js", "msi", "scr", "lnk", "hta", "reg", "wsf",
-    "jar", "cpl", "pif",
+/// "Open file" only opens these plain document, picture, audio and video types.
+///
+/// This is an allowlist on purpose: Windows runs or installs far more file types than any
+/// blocklist can keep up with (.vbe, .msc, .url, .appref-ms, .iso, ...). Anything not listed,
+/// including files with no extension, is refused.
+const ALLOWED_FILE_EXTENSIONS: &[&str] = &[
+    // text and documents
+    "txt", "md", "log", "csv", "json", "xml", "yaml", "yml", "toml", "pdf", "rtf", "doc", "docx",
+    "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "epub", // pictures
+    "png", "jpg", "jpeg", "gif", "bmp", "webp", // audio and video
+    "mp3", "wav", "flac", "m4a", "ogg", "mp4", "mkv", "avi", "mov", "webm",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -24,7 +31,7 @@ pub enum SafetyError {
     UnknownSite(String),
     #[error("{0}")]
     BadPath(String),
-    #[error("For safety I won't open .{0} files.")]
+    #[error("For safety I only open documents, pictures, audio and video, not {0} files.")]
     BlockedExtension(String),
     #[error("{0}")]
     BadUrl(String),
@@ -176,13 +183,13 @@ fn check_extension(path: &Path) -> Result<(), SafetyError> {
     let name = name.unwrap_or_default();
     // Windows ignores trailing dots and spaces, so "setup.exe." is still setup.exe.
     let name = name.trim_end_matches(['.', ' ']);
-    if let Some((_, ext)) = name.rsplit_once('.') {
-        let ext = ext.to_ascii_lowercase();
-        if BLOCKED_EXTENSIONS.contains(&ext.as_str()) {
-            return Err(SafetyError::BlockedExtension(ext));
+    match name.rsplit_once('.') {
+        Some((_, ext)) if ALLOWED_FILE_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()) => {
+            Ok(())
         }
+        Some((_, ext)) => Err(SafetyError::BlockedExtension(format!(".{ext}"))),
+        None => Err(SafetyError::BlockedExtension("extension-less".into())),
     }
-    Ok(())
 }
 
 fn canonicalize_existing(path: &Path) -> Result<PathBuf, SafetyError> {

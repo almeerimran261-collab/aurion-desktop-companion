@@ -34,7 +34,7 @@ fn parses_supported_phrasings() {
             file("C:\\docs\\my notes.txt"),
         ),
         ("go to youtube", site("youtube")),
-        ("GO TO GitHub.com", site("github.com")),
+        ("GO TO GitHub.com", site("GitHub.com")),
         ("open github.com", site("github.com")),
         ("cancel", Intent::Cancel),
         ("STOP", Intent::Cancel),
@@ -65,5 +65,43 @@ fn unsupported_input_is_unknown() {
             }
             other => panic!("expected Unknown for {input:?}, got {other:?}"),
         }
+    }
+}
+
+#[test]
+fn urls_keep_their_case() {
+    assert_eq!(
+        parse("go to youtube.com/watch?v=dQw4w9WgXcQ"),
+        site("youtube.com/watch?v=dQw4w9WgXcQ")
+    );
+    assert_eq!(
+        parse("open GitHub.com/Rust-Lang/Rust"),
+        site("GitHub.com/Rust-Lang/Rust")
+    );
+}
+
+#[test]
+fn paths_keep_their_exact_spacing() {
+    assert_eq!(
+        parse("open file C:\\docs\\my  notes.txt"),
+        file("C:\\docs\\my  notes.txt")
+    );
+    assert_eq!(parse("open folder\tD:\\work"), folder("D:\\work"));
+    assert_eq!(
+        parse("open   the   D:\\my  files   folder"),
+        folder("D:\\my  files")
+    );
+}
+
+#[test]
+fn messy_text_never_panics() {
+    for input in [
+        "İ open",
+        "open İstanbul",
+        "open \u{a0}notepad",
+        "open\0notepad",
+        "open folder \u{1F600}",
+    ] {
+        let _ = parse(input);
     }
 }

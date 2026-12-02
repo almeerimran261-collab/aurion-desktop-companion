@@ -12,7 +12,7 @@ Type a command such as `open github`, `open notepad` or `open folder D:\work`, a
 | `open notepad`, `launch calculator` | Starts an app from the allowlist |
 | `open github`, `go to youtube`, `open example.org` | Opens the site in your browser (http/https only) |
 | `open folder D:\work`, `open the D:\work folder` | Opens the folder in Explorer |
-| `open file D:\notes.txt` | Opens the file (programs and scripts such as `.exe`, `.bat`, `.ps1` are refused) |
+| `open file D:\notes.txt` | Opens the file, but only documents, pictures, audio and video (e.g. `.txt`, `.pdf`, `.docx`, `.png`, `.mp3`). Anything else, including programs and scripts, is refused. |
 | `cancel`, `stop`, `never mind` | Returns to Idle |
 
 Anything it doesn't understand, or that fails the safety checks, is reported as a clear error. Every command is recorded in `%APPDATA%\dev.aurion.desktop\audit.jsonl`.

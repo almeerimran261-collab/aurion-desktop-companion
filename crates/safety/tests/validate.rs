@@ -241,3 +241,78 @@ fn cancel_and_unknown_are_unsupported() {
         Err(SafetyError::Unsupported)
     ));
 }
+
+#[test]
+fn rejects_every_file_type_that_windows_would_run_or_install() {
+    let dir = tempfile::tempdir().unwrap();
+    for ext in [
+        "vbe",
+        "jse",
+        "wsh",
+        "msc",
+        "url",
+        "appref-ms",
+        "application",
+        "chm",
+        "scf",
+        "settingcontent-ms",
+        "appinstaller",
+        "msix",
+        "inf",
+        "iso",
+        "msp",
+        "mst",
+        "diagcab",
+        "xbap",
+        "gadget",
+        "ps1xml",
+        "psm1",
+        "psd1",
+        "ws",
+        "sct",
+        "xll",
+        "website",
+        "py",
+        "html",
+        "svg",
+        "dll",
+        "sys",
+        "MSC",
+    ] {
+        let path = dir.path().join(format!("thing.{ext}"));
+        fs::write(&path, b"x").unwrap();
+        let result = open_file(path.to_str().unwrap());
+        assert!(
+            matches!(result, Err(SafetyError::BlockedExtension(_))),
+            "should block .{ext}, got {result:?}"
+        );
+    }
+}
+
+#[test]
+fn rejects_files_without_an_extension() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("README");
+    fs::write(&path, b"x").unwrap();
+    assert!(matches!(
+        open_file(path.to_str().unwrap()),
+        Err(SafetyError::BlockedExtension(_))
+    ));
+}
+
+#[test]
+fn allows_common_document_and_media_types() {
+    let dir = tempfile::tempdir().unwrap();
+    for ext in [
+        "txt", "md", "pdf", "docx", "xlsx", "pptx", "csv", "png", "jpg", "mp3", "mp4", "json",
+        "PDF",
+    ] {
+        let path = dir.path().join(format!("thing.{ext}"));
+        fs::write(&path, b"x").unwrap();
+        let result = open_file(path.to_str().unwrap());
+        assert!(
+            matches!(result, Ok(Action::OpenPath { .. })),
+            "should allow .{ext}, got {result:?}"
+        );
+    }
+}

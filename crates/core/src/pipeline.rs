@@ -19,8 +19,16 @@ const NOT_UNDERSTOOD_MESSAGE: &str = "I didn't understand that. Try \"open notep
 
 pub type EventSink = Box<dyn Fn(AssistantEvent) + Send + Sync>;
 
+/// The state machine plus a generation counter. `cancel` bumps the generation, so a command
+/// that was cancelled while it ran can never change the state of (or emit a result for) a
+/// command started after the cancel.
+struct Inner {
+    machine: StateMachine,
+    generation: u64,
+}
+
 pub struct Assistant {
-    machine: Mutex<StateMachine>,
+    inner: Mutex<Inner>,
     config: SafetyConfig,
     os: Box<dyn OsAdapter + Send + Sync>,
     audit: AuditLog,
@@ -40,7 +48,10 @@ impl Assistant {
         emit: EventSink,
     ) -> Self {
         Self {
-            machine: Mutex::new(StateMachine::new()),
+            inner: Mutex::new(Inner {
+                machine: StateMachine::new(),
+                generation: 0,
+            }),
             config,
             os,
             audit,
@@ -49,7 +60,7 @@ impl Assistant {
     }
 
     pub fn state(&self) -> AssistantState {
-        self.lock().state()
+        self.lock().machine.state()
     }
 
     /// Run one typed command to completion and report exactly what happened.
@@ -59,8 +70,8 @@ impl Assistant {
             self.emit_change(change);
         }
 
-        let began = match self.try_transition(StateInput::BeginProcessing) {
-            Ok(change) => change,
+        let (began, generation) = match self.begin() {
+            Ok(started) => started,
             Err(_) => {
                 return ActionResult::Failed {
                     reason: BUSY_MESSAGE.into(),
@@ -81,19 +92,32 @@ impl Assistant {
             (_, ActionResult::Ok { .. }) => StateInput::ActionSucceeded,
             (_, ActionResult::Failed { .. }) => StateInput::ActionFailed,
         };
-        // Err means the command was cancelled while it ran; the state is already Idle.
-        if let Ok(change) = self.try_transition(input) {
+        // None means this command was cancelled while it ran: it no longer owns the state,
+        // so it must not change it or announce a result. The caller still gets the true result.
+        if let Some(change) = self.finish(generation, input) {
             self.emit_change(change);
+            (self.emit)(AssistantEvent::Finished {
+                result: result.clone(),
+            });
         }
-        (self.emit)(AssistantEvent::Finished {
-            result: result.clone(),
-        });
         result
     }
 
     /// Stop whatever is happening and return to Idle. A no-op when already Idle.
+    /// A command already running is disowned: it may still finish, but it can no longer
+    /// affect the state or emit a result.
     pub fn cancel(&self) {
-        if let Ok(change) = self.try_transition(StateInput::Cancel) {
+        let change = {
+            let mut inner = self.lock();
+            inner.generation += 1;
+            let from = inner.machine.state();
+            inner
+                .machine
+                .handle(StateInput::Cancel)
+                .ok()
+                .map(|to| Change { from, to })
+        };
+        if let Some(change) = change {
             self.emit_change(change);
         }
     }
@@ -129,10 +153,29 @@ impl Assistant {
     }
 
     fn try_transition(&self, input: StateInput) -> Result<Change, TransitionError> {
-        let mut machine = self.lock();
-        let from = machine.state();
-        let to = machine.handle(input)?;
+        let mut inner = self.lock();
+        let from = inner.machine.state();
+        let to = inner.machine.handle(input)?;
         Ok(Change { from, to })
+    }
+
+    /// Start a command and return the generation that owns it.
+    fn begin(&self) -> Result<(Change, u64), TransitionError> {
+        let mut inner = self.lock();
+        let from = inner.machine.state();
+        let to = inner.machine.handle(StateInput::BeginProcessing)?;
+        Ok((Change { from, to }, inner.generation))
+    }
+
+    /// Complete a command, but only if it still owns the state (it was not cancelled).
+    fn finish(&self, generation: u64, input: StateInput) -> Option<Change> {
+        let mut inner = self.lock();
+        if inner.generation != generation {
+            return None;
+        }
+        let from = inner.machine.state();
+        let to = inner.machine.handle(input).ok()?;
+        Some(Change { from, to })
     }
 
     fn emit_change(&self, change: Change) {
@@ -141,8 +184,8 @@ impl Assistant {
         }
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, StateMachine> {
-        self.machine.lock().unwrap_or_else(|e| e.into_inner())
+    fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 

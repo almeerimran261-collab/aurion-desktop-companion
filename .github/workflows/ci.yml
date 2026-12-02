@@ -17,6 +17,8 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+      - name: Generated TypeScript types are up to date
+        run: git diff --exit-code ui/src/generated
 
   ui:
     runs-on: windows-latest

@@ -1,0 +1,23 @@
+# Rust
+target/
+**/*.rs.bk
+
+# Node
+node_modules/
+ui/dist/
+
+# Secrets and local config
+.env
+.env.*
+*.pem
+*.key
+
+# Models and large binaries (never commit)
+*.bin
+*.gguf
+*.onnx
+models/
+
+# Tooling scratch
+.superpowers/
+.claude/settings.local.json

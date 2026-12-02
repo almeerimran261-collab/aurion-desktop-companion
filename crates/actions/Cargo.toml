@@ -1,0 +1,10 @@
+[package]
+name = "actions"
+description = "Executes validated actions through an OS adapter"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+contracts = { path = "../contracts" }
+open = "5"

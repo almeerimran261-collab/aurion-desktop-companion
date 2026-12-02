@@ -3,6 +3,14 @@
 version = 4
 
 [[package]]
+name = "aurion-core"
+version = "0.1.0"
+dependencies = [
+ "contracts",
+ "thiserror",
+]
+
+[[package]]
 name = "contracts"
 version = "0.1.0"
 dependencies = [

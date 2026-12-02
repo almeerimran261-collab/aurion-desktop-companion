@@ -1,0 +1,10 @@
+[package]
+name = "aurion-core"
+description = "Assistant state machine and command pipeline"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+contracts = { path = "../contracts" }
+thiserror = "2"

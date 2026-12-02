@@ -1,0 +1,201 @@
+//! Turns an untrusted [`Intent`] into a safe [`Action`], or explains why not.
+//!
+//! This is the only place that creates `Action`s. Nothing here runs a command.
+
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+
+use contracts::{Action, Intent};
+use thiserror::Error;
+
+use crate::config::SafetyConfig;
+
+/// Files with these extensions would run code when "opened", so they are never opened.
+const BLOCKED_EXTENSIONS: &[&str] = &[
+    "exe", "bat", "cmd", "com", "ps1", "vbs", "js", "msi", "scr", "lnk", "hta", "reg", "wsf",
+    "jar", "cpl", "pif",
+];
+
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum SafetyError {
+    #[error("I don't know an app called \"{0}\".")]
+    UnknownApp(String),
+    #[error("I don't know a site called \"{0}\". Try a full address like example.com.")]
+    UnknownSite(String),
+    #[error("{0}")]
+    BadPath(String),
+    #[error("For safety I won't open .{0} files.")]
+    BlockedExtension(String),
+    #[error("{0}")]
+    BadUrl(String),
+    #[error("That is not something I can open.")]
+    Unsupported,
+}
+
+/// Validate `intent` against `cfg`.
+pub fn validate(intent: &Intent, cfg: &SafetyConfig) -> Result<Action, SafetyError> {
+    match intent {
+        Intent::OpenApp { name } => resolve_app(name, cfg),
+        Intent::OpenSite { target } => resolve_site(target, cfg),
+        Intent::OpenFolder { path } => resolve_folder(path),
+        Intent::OpenFile { path } => resolve_file(path),
+        Intent::Cancel | Intent::Unknown { .. } => Err(SafetyError::Unsupported),
+    }
+}
+
+fn resolve_app(name: &str, cfg: &SafetyConfig) -> Result<Action, SafetyError> {
+    let key = name.trim().to_lowercase();
+    if let Some(exe) = cfg.apps.get(&key) {
+        return Ok(Action::LaunchApp { exe: exe.clone() });
+    }
+    // "open github" is parsed as an app name; fall back to site aliases.
+    if let Some(url) = cfg.sites.get(&key) {
+        return Ok(Action::OpenUrl { url: url.clone() });
+    }
+    Err(SafetyError::UnknownApp(name.trim().to_string()))
+}
+
+fn resolve_site(target: &str, cfg: &SafetyConfig) -> Result<Action, SafetyError> {
+    let key = target.trim().to_lowercase();
+    if let Some(url) = cfg.sites.get(&key) {
+        return Ok(Action::OpenUrl { url: url.clone() });
+    }
+    Ok(Action::OpenUrl {
+        url: normalize_url(target)?,
+    })
+}
+
+/// Accept only plain http/https URLs (or a bare domain, which becomes https).
+fn normalize_url(target: &str) -> Result<String, SafetyError> {
+    let t = target.trim();
+    if t.is_empty() || t.chars().any(char::is_whitespace) {
+        return Err(bad_url("That address is empty or contains spaces."));
+    }
+
+    let (scheme, rest) = match t.split_once("://") {
+        Some((scheme, rest)) => {
+            let scheme = scheme.to_ascii_lowercase();
+            if scheme != "http" && scheme != "https" {
+                return Err(bad_url("Only http and https addresses are allowed."));
+            }
+            (scheme, rest)
+        }
+        None if t.contains(':') => {
+            return Err(bad_url("Only http and https addresses are allowed."));
+        }
+        None if !t.contains('.') => return Err(SafetyError::UnknownSite(t.to_string())),
+        None => ("https".to_string(), t),
+    };
+
+    let host_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (host, tail) = rest.split_at(host_end);
+    if !is_plain_host(host) {
+        return Err(bad_url("That doesn't look like a valid web address."));
+    }
+    Ok(format!("{scheme}://{}{tail}", host.to_ascii_lowercase()))
+}
+
+/// A dotted host name: letters, digits, hyphens and dots only. This rejects `@`, `:` and spaces.
+fn is_plain_host(host: &str) -> bool {
+    !host.is_empty()
+        && host.contains('.')
+        && !host.contains("..")
+        && !host.starts_with(['.', '-'])
+        && !host.ends_with(['.', '-'])
+        && host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
+}
+
+fn bad_url(message: &str) -> SafetyError {
+    SafetyError::BadUrl(message.to_string())
+}
+
+fn resolve_folder(raw: &str) -> Result<Action, SafetyError> {
+    let path = clean_path(raw)?;
+    let canonical = canonicalize_existing(&path)?;
+    if !canonical.is_dir() {
+        return Err(SafetyError::BadPath(format!(
+            "{} is not a folder.",
+            path.display()
+        )));
+    }
+    Ok(Action::OpenPath { path: canonical })
+}
+
+fn resolve_file(raw: &str) -> Result<Action, SafetyError> {
+    let path = clean_path(raw)?;
+    check_extension(&path)?;
+    let canonical = canonicalize_existing(&path)?;
+    check_extension(&canonical)?;
+    if !canonical.is_file() {
+        return Err(SafetyError::BadPath(format!(
+            "{} is not a file.",
+            path.display()
+        )));
+    }
+    Ok(Action::OpenPath { path: canonical })
+}
+
+/// Trim quotes and spaces, then reject anything that is not a plain absolute local path.
+fn clean_path(raw: &str) -> Result<PathBuf, SafetyError> {
+    let p = raw.trim().trim_matches(['"', '\'']).trim();
+    if p.is_empty() {
+        return Err(SafetyError::BadPath("The path is empty.".into()));
+    }
+    if p.starts_with("\\\\") || p.starts_with("//") {
+        return Err(SafetyError::BadPath(
+            "Network (UNC) paths are not allowed.".into(),
+        ));
+    }
+    // A colon is only valid as the drive separator (C:). Anything else could be an NTFS stream.
+    if p.char_indices().any(|(i, c)| c == ':' && i != 1) {
+        return Err(SafetyError::BadPath(
+            "That path contains a character that is not allowed.".into(),
+        ));
+    }
+    let path = Path::new(p);
+    if !path.is_absolute() {
+        return Err(SafetyError::BadPath(format!(
+            "{p} is not a full path. Use something like D:\\work."
+        )));
+    }
+    if path
+        .components()
+        .any(|c| matches!(c, Component::ParentDir | Component::CurDir))
+    {
+        return Err(SafetyError::BadPath(
+            "Paths containing .. are not allowed.".into(),
+        ));
+    }
+    Ok(path.to_path_buf())
+}
+
+fn check_extension(path: &Path) -> Result<(), SafetyError> {
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+    let name = name.unwrap_or_default();
+    // Windows ignores trailing dots and spaces, so "setup.exe." is still setup.exe.
+    let name = name.trim_end_matches(['.', ' ']);
+    if let Some((_, ext)) = name.rsplit_once('.') {
+        let ext = ext.to_ascii_lowercase();
+        if BLOCKED_EXTENSIONS.contains(&ext.as_str()) {
+            return Err(SafetyError::BlockedExtension(ext));
+        }
+    }
+    Ok(())
+}
+
+fn canonicalize_existing(path: &Path) -> Result<PathBuf, SafetyError> {
+    let canonical = fs::canonicalize(path)
+        .map_err(|_| SafetyError::BadPath(format!("{} does not exist.", path.display())))?;
+    Ok(strip_verbatim_prefix(canonical))
+}
+
+/// `fs::canonicalize` returns `\\?\C:\...` on Windows; turn it back into `C:\...`.
+fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
+    let text = path.to_string_lossy();
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
+        _ => path,
+    }
+}

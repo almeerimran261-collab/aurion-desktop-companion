@@ -2,6 +2,8 @@
 target/
 **/*.rs.bk
 
+src-tauri/gen/
+
 # Node
 node_modules/
 ui/dist/

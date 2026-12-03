@@ -76,3 +76,9 @@ button { cursor: pointer; }
 .result { margin: 0; }
 .result-ok { color: var(--ok); }
 .result-failed { color: var(--bad); }
+
+.settings { display: grid; gap: 8px; }
+.settings h2, .settings h3 { margin: 4px 0 0; font-size: 1rem; }
+.settings .hint { margin: 0; font-size: 0.8rem; color: var(--muted); }
+.settings .row { display: flex; gap: 6px; }
+.settings .row input { flex: 1; min-width: 0; }

@@ -1,13 +1,15 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { CancelButton } from "./components/CancelButton";
 import { CommandInput } from "./components/CommandInput";
 import { ResultView } from "./components/ResultView";
+import { SettingsView } from "./components/SettingsView";
 import { StateBadge } from "./components/StateBadge";
 import { useAssistant } from "./hooks/useAssistant";
 import * as api from "./tauriApi";
 
 export function App() {
   const { state, lastResult, submit, cancel, focusSignal } = useAssistant();
+  const [showSettings, setShowSettings] = useState(false);
 
   // Escape stops a running command; when nothing is running it hides the window.
   useEffect(() => {
@@ -19,11 +21,22 @@ export function App() {
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [state, cancel]);
+  if (showSettings) {
+    return (
+      <main className="panel">
+        <SettingsView onClose={() => setShowSettings(false)} />
+      </main>
+    );
+  }
+
   return (
     <main className="panel">
       <header>
         <h1>AURION</h1>
         <StateBadge state={state} />
+        <button type="button" onClick={() => setShowSettings(true)}>
+          Settings
+        </button>
       </header>
       <CommandInput state={state} onSubmit={submit} focusSignal={focusSignal} />
       <CancelButton state={state} onCancel={cancel} />

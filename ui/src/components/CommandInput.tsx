@@ -1,13 +1,23 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { AssistantState } from "../generated/AssistantState";
 
 interface Props {
   state: AssistantState;
   onSubmit: (text: string) => void;
+  /** Each change focuses and selects the input (used when summoned by the shortcut). */
+  focusSignal?: number;
 }
 
-export function CommandInput({ state, onSubmit }: Props) {
+export function CommandInput({ state, onSubmit, focusSignal }: Props) {
   const [text, setText] = useState("");
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (focusSignal) {
+      inputRef.current?.focus();
+      inputRef.current?.select();
+    }
+  }, [focusSignal]);
   const busy = state.type === "Processing";
 
   function handleSubmit(event: FormEvent) {
@@ -22,6 +32,7 @@ export function CommandInput({ state, onSubmit }: Props) {
     <form onSubmit={handleSubmit} className="command-form">
       <label htmlFor="command">Command</label>
       <input
+        ref={inputRef}
         id="command"
         value={text}
         onChange={(e) => setText(e.target.value)}

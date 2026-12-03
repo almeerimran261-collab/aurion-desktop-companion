@@ -11,6 +11,7 @@ const api = vi.hoisted(() => ({
 vi.mock("../tauriApi", () => ({
   submitCommand: api.submitCommand,
   cancel: api.cancel,
+  onFocusInput: vi.fn(async () => () => {}),
   onAssistantEvent: vi.fn(async (cb: (e: AssistantEvent) => void) => {
     api.listener = cb;
     return () => {

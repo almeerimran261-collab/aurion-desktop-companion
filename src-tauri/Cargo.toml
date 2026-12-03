@@ -14,7 +14,9 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 contracts = { path = "../crates/contracts" }
+settings = { path = "../crates/settings" }
 aurion-core = { path = "../crates/core" }
 safety = { path = "../crates/safety" }
 actions = { path = "../crates/actions" }
 tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-global-shortcut = "2"

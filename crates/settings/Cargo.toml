@@ -1,0 +1,15 @@
+[package]
+name = "settings"
+description = "Loads, validates and saves AURION user settings"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+contracts = { path = "../contracts" }
+safety = { path = "../safety" }
+serde_json = "1"
+thiserror = "2"
+
+[dev-dependencies]
+tempfile = "3"

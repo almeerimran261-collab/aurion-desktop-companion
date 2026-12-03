@@ -73,7 +73,7 @@ fn resolve_site(target: &str, cfg: &SafetyConfig) -> Result<Action, SafetyError>
 }
 
 /// Accept only plain http/https URLs (or a bare domain, which becomes https).
-fn normalize_url(target: &str) -> Result<String, SafetyError> {
+pub fn normalize_url(target: &str) -> Result<String, SafetyError> {
     let t = target.trim();
     if t.is_empty() || t.chars().any(char::is_whitespace) {
         return Err(bad_url("That address is empty or contains spaces."));

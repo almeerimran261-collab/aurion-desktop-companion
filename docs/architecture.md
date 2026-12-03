@@ -13,6 +13,7 @@ Rust is the source of truth. `cargo test -p contracts` regenerates the TypeScrip
 | `Action` | A validated operation safe to execute (`LaunchApp`, `OpenPath`, `OpenUrl`); only the safety layer creates one |
 | `ActionResult` | The honest outcome: `Ok { message }` or `Failed { reason }` |
 | `AssistantEvent` | Events sent to the UI: `StateChanged`, `CommandReceived`, `Finished` |
+| `UserSettings`, `AppEntry`, `SiteEntry`, `SettingsSnapshot` | User configuration (shortcut, extra apps and sites) and the settings in force plus any startup warning |
 
 ## Flow
 

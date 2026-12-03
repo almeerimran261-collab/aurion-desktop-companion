@@ -1,6 +1,9 @@
 use std::path::Path;
 
-use contracts::{Action, ActionResult, AssistantEvent, AssistantState, Intent};
+use contracts::{
+    Action, ActionResult, AppEntry, AssistantEvent, AssistantState, Intent, SettingsSnapshot,
+    SiteEntry, UserSettings,
+};
 use ts_rs::TS;
 
 #[test]
@@ -10,6 +13,10 @@ fn ts_files_are_generated() {
     Action::export_all().expect("export Action");
     ActionResult::export_all().expect("export ActionResult");
     AssistantEvent::export_all().expect("export AssistantEvent");
+    AppEntry::export_all().expect("export AppEntry");
+    SiteEntry::export_all().expect("export SiteEntry");
+    UserSettings::export_all().expect("export UserSettings");
+    SettingsSnapshot::export_all().expect("export SettingsSnapshot");
 
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ui/src/generated");
     for name in [
@@ -18,6 +25,10 @@ fn ts_files_are_generated() {
         "Action.ts",
         "ActionResult.ts",
         "AssistantEvent.ts",
+        "AppEntry.ts",
+        "SiteEntry.ts",
+        "UserSettings.ts",
+        "SettingsSnapshot.ts",
     ] {
         assert!(dir.join(name).exists(), "{name} was not generated");
     }

@@ -8,11 +8,14 @@ export interface UseAssistant {
   lastResult: ActionResult | null;
   submit: (text: string) => Promise<void>;
   cancel: () => Promise<void>;
+  /** Increments each time the global shortcut asks the input to take focus. */
+  focusSignal: number;
 }
 
 export function useAssistant(): UseAssistant {
   const [state, setState] = useState<AssistantState>({ type: "Idle" });
   const [lastResult, setLastResult] = useState<ActionResult | null>(null);
+  const [focusSignal, setFocusSignal] = useState(0);
 
   useEffect(() => {
     let unsubscribe: (() => void) | undefined;
@@ -22,6 +25,22 @@ export function useAssistant(): UseAssistant {
         if (event.type === "StateChanged") setState(event.state);
         if (event.type === "Finished") setLastResult(event.result);
       })
+      .then((fn) => {
+        if (disposed) fn();
+        else unsubscribe = fn;
+      })
+      .catch((err: unknown) => setLastResult(failure(err)));
+    return () => {
+      disposed = true;
+      unsubscribe?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    let unsubscribe: (() => void) | undefined;
+    let disposed = false;
+    api
+      .onFocusInput(() => setFocusSignal((n) => n + 1))
       .then((fn) => {
         if (disposed) fn();
         else unsubscribe = fn;
@@ -49,7 +68,7 @@ export function useAssistant(): UseAssistant {
     }
   }, []);
 
-  return { state, lastResult, submit, cancel };
+  return { state, lastResult, submit, cancel, focusSignal };
 }
 
 function failure(err: unknown): ActionResult {

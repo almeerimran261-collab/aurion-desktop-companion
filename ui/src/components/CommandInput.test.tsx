@@ -30,3 +30,17 @@ describe("CommandInput", () => {
     expect(screen.getByLabelText("Command")).toBeDisabled();
   });
 });
+
+describe("CommandInput focus signal", () => {
+  it("focuses the command box when the focus signal changes", () => {
+    const { rerender } = render(
+      <CommandInput state={{ type: "Idle" }} onSubmit={vi.fn()} focusSignal={0} />,
+    );
+    screen.getByLabelText("Command").blur(); // it starts focused (autoFocus)
+    expect(screen.getByLabelText("Command")).not.toHaveFocus();
+
+    rerender(<CommandInput state={{ type: "Idle" }} onSubmit={vi.fn()} focusSignal={1} />);
+
+    expect(screen.getByLabelText("Command")).toHaveFocus();
+  });
+});

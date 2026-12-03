@@ -8,7 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "tauri": "cd .. && ui\\node_modules\\.bin\\tauri",
     "lint": "eslint .",
-    "test": "vitest run --passWithNoTests",
+    "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

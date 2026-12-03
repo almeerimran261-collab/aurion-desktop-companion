@@ -4,7 +4,7 @@
 //! called, so a second `submit` during a running command is rejected (not queued) and
 //! `cancel` can run at any time.
 
-use std::sync::Mutex;
+use std::sync::{Mutex, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use actions::OsAdapter;
@@ -29,7 +29,7 @@ struct Inner {
 
 pub struct Assistant {
     inner: Mutex<Inner>,
-    config: SafetyConfig,
+    config: RwLock<SafetyConfig>,
     os: Box<dyn OsAdapter + Send + Sync>,
     audit: AuditLog,
     emit: EventSink,
@@ -52,11 +52,20 @@ impl Assistant {
                 machine: StateMachine::new(),
                 generation: 0,
             }),
-            config,
+            config: RwLock::new(config),
             os,
             audit,
             emit,
         }
+    }
+
+    /// Replace the allowlist. Takes effect from the next command; a command already running
+    /// keeps the config it started with.
+    pub fn set_config(&self, config: SafetyConfig) {
+        *self
+            .config
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = config;
     }
 
     pub fn state(&self) -> AssistantState {
@@ -73,9 +82,11 @@ impl Assistant {
         let (began, generation) = match self.begin() {
             Ok(started) => started,
             Err(_) => {
-                return ActionResult::Failed {
+                let rejected = ActionResult::Failed {
                     reason: BUSY_MESSAGE.into(),
-                }
+                };
+                self.record_audit(text, &router::parse(text), &rejected);
+                return rejected;
             }
         };
         (self.emit)(AssistantEvent::CommandReceived {
@@ -122,6 +133,13 @@ impl Assistant {
         }
     }
 
+    fn current_config(&self) -> SafetyConfig {
+        self.config
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
     fn run(&self, intent: &Intent) -> ActionResult {
         match intent {
             Intent::Cancel => ActionResult::Ok {
@@ -130,7 +148,7 @@ impl Assistant {
             Intent::Unknown { .. } => ActionResult::Failed {
                 reason: NOT_UNDERSTOOD_MESSAGE.into(),
             },
-            _ => match safety::validate(intent, &self.config) {
+            _ => match safety::validate(intent, &self.current_config()) {
                 Ok(action) => actions::execute(&action, self.os.as_ref()),
                 Err(err) => ActionResult::Failed {
                     reason: err.to_string(),

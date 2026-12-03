@@ -1,10 +1,19 @@
 //! Tauri commands exposed to the UI. Thin wrappers over `aurion_core::Assistant`.
 
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
 use aurion_core::Assistant;
-use contracts::ActionResult;
-use tauri::State;
+use contracts::{ActionResult, SettingsSnapshot, UserSettings};
+use tauri::{AppHandle, Manager, State, WebviewWindow};
+
+use crate::shortcut;
+
+/// Where `settings.json` lives.
+pub struct SettingsPath(pub PathBuf);
+
+/// The settings currently in force (and any startup warning).
+pub struct ActiveSettings(pub Mutex<SettingsSnapshot>);
 
 /// Name of the event that carries `contracts::AssistantEvent` to the UI.
 /// Must match `EVENT_NAME` in `ui/src/tauriApi.ts`.
@@ -26,4 +35,59 @@ pub async fn submit_command(
 #[tauri::command]
 pub fn cancel(assistant: State<'_, Arc<Assistant>>) {
     assistant.cancel();
+}
+
+/// The settings in force, and a warning to show if the file had to be set aside.
+#[tauri::command]
+pub fn get_settings(active: State<'_, ActiveSettings>) -> SettingsSnapshot {
+    lock(&active.0).clone()
+}
+
+/// Validate, apply and save new settings. Either everything happens or nothing does:
+/// a failure leaves the previous shortcut, file and allowlist in place.
+#[tauri::command]
+pub fn save_settings(
+    settings: UserSettings,
+    app: AppHandle,
+    assistant: State<'_, Arc<Assistant>>,
+    path: State<'_, SettingsPath>,
+    active: State<'_, ActiveSettings>,
+) -> Result<(), String> {
+    settings::validate(&settings).map_err(|err| err.to_string())?;
+
+    let registered = lock(&app.state::<shortcut::ActiveShortcut>().0).clone();
+    let shortcut_changed = registered.as_deref() != Some(settings.shortcut.as_str());
+    if shortcut_changed {
+        shortcut::register(&app, &settings.shortcut)?;
+    }
+
+    if let Err(err) = settings::save(&path.0, &settings) {
+        let mut message = err.to_string();
+        if shortcut_changed {
+            // Undo to what was actually registered before, not to what the settings say.
+            if let Err(restore_error) = shortcut::restore(&app, registered.as_deref()) {
+                message = format!("{message} {restore_error}");
+            }
+        }
+        return Err(message);
+    }
+
+    assistant.set_config(settings::build_config(&settings));
+    *lock(&active.0) = SettingsSnapshot {
+        settings,
+        warning: None,
+    };
+    Ok(())
+}
+
+/// Hide the window to the tray (used by Escape when nothing is running).
+#[tauri::command]
+pub fn hide_window(window: WebviewWindow) {
+    let _ = window.hide();
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }

@@ -1,0 +1,61 @@
+import { useCallback, useEffect, useState } from "react";
+import type { UserSettings } from "../generated/UserSettings";
+import * as api from "../tauriApi";
+
+export interface UseSettings {
+  /** The draft being edited; null until loaded. */
+  settings: UserSettings | null;
+  /** A notice from startup (for example a damaged file that was set aside). */
+  warning: string | null;
+  /** The backend's explanation when the last save was refused. */
+  error: string | null;
+  saving: boolean;
+  update: (next: UserSettings) => void;
+  save: () => Promise<boolean>;
+}
+
+export function useSettings(): UseSettings {
+  const [settings, setSettings] = useState<UserSettings | null>(null);
+  const [warning, setWarning] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    let disposed = false;
+    api
+      .getSettings()
+      .then((snapshot) => {
+        if (disposed) return;
+        setSettings(snapshot.settings);
+        setWarning(snapshot.warning);
+      })
+      .catch((err: unknown) => {
+        if (!disposed) setError(message(err));
+      });
+    return () => {
+      disposed = true;
+    };
+  }, []);
+
+  const save = useCallback(async () => {
+    if (!settings) return false;
+    setSaving(true);
+    setError(null);
+    try {
+      await api.saveSettings(settings);
+      setWarning(null);
+      return true;
+    } catch (err) {
+      setError(message(err));
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  }, [settings]);
+
+  return { settings, warning, error, saving, update: setSettings, save };
+}
+
+function message(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}

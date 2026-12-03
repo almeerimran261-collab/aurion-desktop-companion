@@ -3,7 +3,7 @@
 A Windows desktop assistant built with **Tauri 2 + Rust** and a **React/TypeScript** UI.
 Type a command such as `open github`, `open notepad` or `open folder D:\work`, and AURION opens it, showing its state (Idle, Listening, Processing, Speaking, Error) and always reporting exactly what happened.
 
-**Status:** Milestone 1 (walking skeleton). Typed commands only; voice, LLM chat and the VS Code explainer come in later milestones. See the [design](docs/superpowers/specs/2026-12-02-aurion-design.md) and [architecture](docs/architecture.md).
+**Status:** Milestone 2 (global shortcut and settings). Typed commands only; voice, LLM chat and the VS Code explainer come in later milestones. See the [design](docs/superpowers/specs/2026-12-02-aurion-design.md) and [architecture](docs/architecture.md).
 
 ## What works today
 
@@ -14,6 +14,12 @@ Type a command such as `open github`, `open notepad` or `open folder D:\work`, a
 | `open folder D:\work`, `open the D:\work folder` | Opens the folder in Explorer |
 | `open file D:\notes.txt` | Opens the file, but only documents, pictures, audio and video (e.g. `.txt`, `.pdf`, `.docx`, `.png`, `.mp3`). Anything else, including programs and scripts, is refused. |
 | `cancel`, `stop`, `never mind` | Returns to Idle |
+| `Ctrl+Alt+Space` (anywhere) | Shows AURION with the command box focused; press again to hide. Change it in Settings. |
+| `Esc` | Cancels a running command; hides the window when idle |
+
+### Adding your own apps and sites
+
+Open **Settings** in the panel. Under *Apps* click **Add app**, give it a name and the full path to its `.exe` (for example `C:\Tools\app.exe`), then **Save**. After that `open <name>` works immediately. Sites work the same way with a full `https://` address. Only paths and addresses you enter here, plus the built-in defaults, can ever be opened. Settings are stored in `%APPDATA%\dev.aurion.desktop\settings.json`.
 
 Anything it doesn't understand, or that fails the safety checks, is reported as a clear error. Every command is recorded in `%APPDATA%\dev.aurion.desktop\audit.jsonl`.
 
@@ -52,6 +58,7 @@ CI runs `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, `pnpm lin
 crates/contracts   shared types (Rust is the source of truth; TypeScript is generated)
 crates/router      text -> Intent (deterministic)
 crates/safety      Intent -> Action validation, allowlists, audit log
+crates/settings    load, validate and save user settings; merge into the allowlist
 crates/actions     executes Actions through an OS adapter
 crates/core        state machine and the command pipeline
 src-tauri          Tauri shell: window, tray, commands

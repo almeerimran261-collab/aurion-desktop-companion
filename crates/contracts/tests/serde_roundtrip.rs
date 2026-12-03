@@ -40,3 +40,38 @@ fn event_roundtrips_through_json() {
     };
     assert_eq!(roundtrip(&event), event);
 }
+
+#[test]
+fn settings_default_uses_default_shortcut() {
+    let s = contracts::UserSettings::default();
+    assert_eq!(s.shortcut, contracts::DEFAULT_SHORTCUT);
+    assert_eq!(contracts::DEFAULT_SHORTCUT, "Ctrl+Alt+Space");
+    assert!(s.apps.is_empty() && s.sites.is_empty());
+}
+
+#[test]
+fn settings_round_trips_through_json() {
+    let s = contracts::UserSettings {
+        shortcut: "Ctrl+Shift+K".into(),
+        apps: vec![contracts::AppEntry {
+            name: "calc".into(),
+            path: "C:\\x\\calc.exe".into(),
+        }],
+        sites: vec![contracts::SiteEntry {
+            name: "docs".into(),
+            url: "https://docs.rs".into(),
+        }],
+    };
+    let json = serde_json::to_string(&s).unwrap();
+    assert!(
+        json.contains("\"shortcut\"") && json.contains("\"apps\"") && json.contains("\"sites\"")
+    );
+    assert_eq!(roundtrip(&s), s);
+}
+
+#[test]
+fn partial_json_fills_missing_fields() {
+    let s: contracts::UserSettings = serde_json::from_str(r#"{"apps":[]}"#).unwrap();
+    assert_eq!(s.shortcut, contracts::DEFAULT_SHORTCUT);
+    assert!(s.sites.is_empty());
+}

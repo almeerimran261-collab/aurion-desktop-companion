@@ -69,3 +69,51 @@ pub enum AssistantEvent {
     CommandReceived { text: String },
     Finished { result: ActionResult },
 }
+
+/// Shortcut used when the user has not chosen one.
+pub const DEFAULT_SHORTCUT: &str = "Ctrl+Alt+Space";
+
+/// An app the user allows AURION to open: a name and the full path of its `.exe`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AppEntry {
+    pub name: String,
+    pub path: String,
+}
+
+/// A website alias the user allows AURION to open.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SiteEntry {
+    pub name: String,
+    pub url: String,
+}
+
+/// Everything the user can configure. Stored as `settings.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(default)]
+#[ts(export)]
+pub struct UserSettings {
+    pub shortcut: String,
+    pub apps: Vec<AppEntry>,
+    pub sites: Vec<SiteEntry>,
+}
+
+impl Default for UserSettings {
+    fn default() -> Self {
+        Self {
+            shortcut: DEFAULT_SHORTCUT.to_string(),
+            apps: Vec::new(),
+            sites: Vec::new(),
+        }
+    }
+}
+
+/// The settings currently in force, plus a warning to show the user (for example when a
+/// damaged settings file was set aside).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SettingsSnapshot {
+    pub settings: UserSettings,
+    pub warning: Option<String>,
+}

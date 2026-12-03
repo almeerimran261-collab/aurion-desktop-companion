@@ -335,3 +335,99 @@ fn build_config_lowercases_and_trims_names() {
     let cfg = build_config(&with_app(app("  MyTool ", &p)));
     assert!(cfg.apps.contains_key("mytool"));
 }
+
+// ---------- final review fixes ----------
+
+#[test]
+fn stale_app_path_at_load_does_not_wipe_the_other_settings() {
+    let dir = TempDir::new().unwrap();
+    let path = settings_path(&dir);
+    let exe = exe_in(&dir, "portable.exe");
+    let s = UserSettings {
+        shortcut: "Ctrl+Shift+K".into(),
+        apps: vec![app("portable", &exe)],
+        sites: vec![site("docs", "https://docs.rs")],
+    };
+    save(&path, &s).unwrap();
+    fs::remove_file(&exe).unwrap(); // drive unplugged / app updated away
+
+    let snap = load(&path);
+
+    assert_eq!(snap.settings, s);
+    assert!(!bad_copy(&path).exists());
+}
+
+#[test]
+fn a_second_damaged_file_does_not_overwrite_the_first_backup() {
+    let dir = TempDir::new().unwrap();
+    let path = settings_path(&dir);
+    fs::write(&path, b"first damage").unwrap();
+    load(&path);
+    fs::write(&path, b"second damage").unwrap();
+    load(&path);
+
+    let backups: Vec<Vec<u8>> = fs::read_dir(dir.path())
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|e| e.file_name().to_string_lossy().contains(".bad"))
+        .map(|e| fs::read(e.path()).unwrap())
+        .collect();
+    assert!(backups.contains(&b"first damage".to_vec()));
+    assert!(backups.contains(&b"second damage".to_vec()));
+}
+
+#[test]
+fn save_writes_trimmed_path_and_normalised_url() {
+    let dir = TempDir::new().unwrap();
+    let path = settings_path(&dir);
+    let exe = exe_in(&dir, "tool.exe");
+    let s = UserSettings {
+        shortcut: "Ctrl+Alt+Space".into(),
+        apps: vec![app(" Tool ", &format!("  {exe}\n"))],
+        sites: vec![site("docs", " HTTPS://Docs.RS/Std ")],
+    };
+    save(&path, &s).unwrap();
+    let saved = load(&path).settings;
+    assert_eq!(saved.apps[0].name, "tool");
+    assert_eq!(saved.apps[0].path, exe);
+    assert_eq!(saved.sites[0].url, "https://docs.rs/Std");
+}
+
+#[test]
+fn build_config_uses_the_trimmed_path_and_normalised_url() {
+    let dir = TempDir::new().unwrap();
+    let exe = exe_in(&dir, "tool.exe");
+    let s = UserSettings {
+        shortcut: "Ctrl+Alt+Space".into(),
+        apps: vec![app("tool", &format!(" {exe} "))],
+        sites: vec![site("docs", "HTTPS://Docs.RS")],
+    };
+    let cfg = build_config(&s);
+    assert_eq!(cfg.apps.get("tool"), Some(&PathBuf::from(&exe)));
+    assert_eq!(
+        cfg.sites.get("docs").map(String::as_str),
+        Some("https://docs.rs")
+    );
+}
+
+#[test]
+fn win_plus_space_rejected_because_the_shortcut_parser_cannot_use_it() {
+    assert!(validate(&with_shortcut("Win+Space")).is_err());
+}
+
+#[test]
+fn unknown_key_rejected() {
+    assert!(validate(&with_shortcut("Ctrl+Foo")).is_err());
+}
+
+#[test]
+fn modifier_spellings_the_parser_understands_are_accepted() {
+    for s in [
+        "Control+Alt+Space",
+        "Option+Shift+K",
+        "CmdOrCtrl+Alt+J",
+        "Super+K",
+    ] {
+        assert!(validate(&with_shortcut(s)).is_ok(), "{s}");
+    }
+}

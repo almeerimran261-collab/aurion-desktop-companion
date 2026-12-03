@@ -2911,6 +2911,7 @@ name = "settings"
 version = "0.1.0"
 dependencies = [
  "contracts",
+ "global-hotkey",
  "safety",
  "serde_json",
  "tempfile",

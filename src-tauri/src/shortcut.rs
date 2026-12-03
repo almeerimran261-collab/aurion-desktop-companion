@@ -41,6 +41,35 @@ pub fn register(app: &AppHandle, shortcut: &str) -> Result<(), String> {
     }
 }
 
+/// Put the registration back to exactly `registered` (or to nothing when `None`), used to undo
+/// a replacement when a later step of a save fails.
+pub fn restore(app: &AppHandle, registered: Option<&str>) -> Result<(), String> {
+    let active = app.state::<ActiveShortcut>();
+    let mut current = active
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _ = app.global_shortcut().unregister_all();
+    match registered {
+        None => {
+            *current = None;
+            Ok(())
+        }
+        Some(old) => match bind(app, old) {
+            Ok(()) => {
+                *current = Some(old.to_string());
+                Ok(())
+            }
+            Err(err) => {
+                *current = None;
+                Err(format!(
+                    "Your previous shortcut {old} could not be restored ({err}), so no shortcut is active."
+                ))
+            }
+        },
+    }
+}
+
 fn bind(app: &AppHandle, shortcut: &str) -> Result<(), String> {
     app.global_shortcut()
         .on_shortcut(shortcut, |app, _shortcut, event| {

@@ -7,14 +7,28 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use contracts::{SettingsSnapshot, UserSettings};
+use contracts::{AppEntry, SettingsSnapshot, SiteEntry, UserSettings};
 use safety::SafetyConfig;
 use thiserror::Error;
 
 const MAX_FILE_BYTES: u64 = 256 * 1024;
 const MAX_ENTRIES: usize = 50;
 const MAX_NAME_CHARS: usize = 40;
-const MODIFIERS: &[&str] = &["ctrl", "alt", "shift", "super", "win", "cmd"];
+/// Modifier spellings understood by the shortcut parser the app registers with.
+const MODIFIERS: &[&str] = &[
+    "ctrl",
+    "control",
+    "alt",
+    "option",
+    "shift",
+    "super",
+    "cmd",
+    "command",
+    "cmdorctrl",
+    "cmdorcontrol",
+    "commandorctrl",
+    "commandorcontrol",
+];
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum SettingsError {
@@ -29,8 +43,21 @@ fn invalid<T>(message: impl Into<String>) -> Result<T, SettingsError> {
     Err(SettingsError::Invalid(message.into()))
 }
 
-/// Check every field. Nothing is saved or applied unless this passes.
+/// Check every field, including that each app's `.exe` exists right now. Run before saving.
 pub fn validate(s: &UserSettings) -> Result<(), SettingsError> {
+    validate_structure(s)?;
+    for a in &s.apps {
+        let name = a.name.trim().to_lowercase();
+        if !Path::new(a.path.trim()).is_file() {
+            return invalid(format!("The file for \"{name}\" does not exist."));
+        }
+    }
+    Ok(())
+}
+
+/// Everything except "does the file exist". Used when loading, so an unplugged drive or an
+/// app that moved never costs the user the rest of their settings.
+fn validate_structure(s: &UserSettings) -> Result<(), SettingsError> {
     validate_shortcut(&s.shortcut)?;
     if s.apps.len() > MAX_ENTRIES || s.sites.len() > MAX_ENTRIES {
         return invalid(format!(
@@ -56,17 +83,41 @@ pub fn validate(s: &UserSettings) -> Result<(), SettingsError> {
     Ok(())
 }
 
+/// The exact values that are saved and used: lowercase trimmed names, trimmed paths and
+/// normalised URLs. What was validated is what gets launched. Assumes `s` is valid.
+pub fn normalize(s: &UserSettings) -> UserSettings {
+    UserSettings {
+        shortcut: s.shortcut.trim().to_string(),
+        apps: s
+            .apps
+            .iter()
+            .map(|a| AppEntry {
+                name: a.name.trim().to_lowercase(),
+                path: a.path.trim().to_string(),
+            })
+            .collect(),
+        sites: s
+            .sites
+            .iter()
+            .map(|site| SiteEntry {
+                name: site.name.trim().to_lowercase(),
+                url: safety::normalize_url(site.url.trim())
+                    .unwrap_or_else(|_| site.url.trim().to_string()),
+            })
+            .collect(),
+    }
+}
+
 /// Defaults plus the user's entries (a user entry wins over a built-in with the same name).
 /// Assumes `s` passed [`validate`].
 pub fn build_config(s: &UserSettings) -> SafetyConfig {
+    let s = normalize(s);
     let mut cfg = SafetyConfig::default_windows();
-    for a in &s.apps {
-        cfg.apps
-            .insert(a.name.trim().to_lowercase(), PathBuf::from(&a.path));
+    for a in s.apps {
+        cfg.apps.insert(a.name, PathBuf::from(a.path));
     }
-    for site in &s.sites {
-        cfg.sites
-            .insert(site.name.trim().to_lowercase(), site.url.clone());
+    for site in s.sites {
+        cfg.sites.insert(site.name, site.url);
     }
     cfg
 }
@@ -95,7 +146,11 @@ pub fn load(path: &Path) -> SettingsSnapshot {
             .and_then(|bytes| {
                 serde_json::from_slice::<UserSettings>(&bytes).map_err(|e| e.to_string())
             })
-            .and_then(|s| validate(&s).map(|()| s).map_err(|e| e.to_string()))
+            .and_then(|s| {
+                validate_structure(&s)
+                    .map(|()| normalize(&s))
+                    .map_err(|e| e.to_string())
+            })
     };
     match parsed {
         Ok(settings) => SettingsSnapshot {
@@ -103,8 +158,7 @@ pub fn load(path: &Path) -> SettingsSnapshot {
             warning: None,
         },
         Err(reason) => {
-            let bad = PathBuf::from(format!("{}.bad", path.display()));
-            let _ = fs::remove_file(&bad);
+            let bad = free_backup_name(path);
             let moved = fs::rename(path, &bad).is_ok();
             let kept = if moved {
                 format!(" The damaged file was kept as {}.", bad.display())
@@ -118,9 +172,22 @@ pub fn load(path: &Path) -> SettingsSnapshot {
     }
 }
 
+/// `<file>.bad`, or `<file>.bad.1`, `.bad.2`, ... so an earlier backup is never overwritten.
+fn free_backup_name(path: &Path) -> PathBuf {
+    let first = PathBuf::from(format!("{}.bad", path.display()));
+    if !first.exists() {
+        return first;
+    }
+    (1..)
+        .map(|n| PathBuf::from(format!("{}.bad.{n}", path.display())))
+        .find(|candidate| !candidate.exists())
+        .expect("an unused backup name exists")
+}
+
 /// Validate, then write atomically (temp file, then rename).
 pub fn save(path: &Path, s: &UserSettings) -> Result<(), SettingsError> {
     validate(s)?;
+    let s = &normalize(s);
     let io = |e: std::io::Error| SettingsError::Io(e.to_string());
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(io)?;
@@ -142,6 +209,10 @@ fn validate_shortcut(shortcut: &str) -> Result<(), SettingsError> {
     let keys = parts.len() - modifiers;
     if modifiers == 0 || keys != 1 {
         return invalid(format!("That shortcut is not valid. {hint}"));
+    }
+    // The same parser the app registers shortcuts with, so "valid" means "can be registered".
+    if shortcut.parse::<global_hotkey::hotkey::HotKey>().is_err() {
+        return invalid(format!("AURION does not know that key combination. {hint}"));
     }
     Ok(())
 }
@@ -179,9 +250,6 @@ fn validate_app_path(name: &str, raw: &str) -> Result<(), SettingsError> {
         return invalid(format!(
             "The path for \"{name}\" must point to an .exe file."
         ));
-    }
-    if !path.is_file() {
-        return invalid(format!("The file for \"{name}\" does not exist."));
     }
     Ok(())
 }

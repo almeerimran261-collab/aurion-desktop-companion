@@ -10,6 +10,15 @@ import * as api from "./tauriApi";
 export function App() {
   const { state, lastResult, submit, cancel, focusSignal } = useAssistant();
   const [showSettings, setShowSettings] = useState(false);
+  const [startupWarning, setStartupWarning] = useState<string | null>(null);
+
+  // Tell the user up front if their settings file was damaged or the shortcut is unavailable.
+  useEffect(() => {
+    api
+      .getSettings()
+      .then((snapshot) => setStartupWarning(snapshot.warning))
+      .catch(() => undefined);
+  }, []);
 
   // Escape stops a running command; when nothing is running it hides the window.
   useEffect(() => {
@@ -24,7 +33,12 @@ export function App() {
   if (showSettings) {
     return (
       <main className="panel">
-        <SettingsView onClose={() => setShowSettings(false)} />
+        <SettingsView
+          onClose={() => {
+            setShowSettings(false);
+            setStartupWarning(null);
+          }}
+        />
       </main>
     );
   }
@@ -38,6 +52,11 @@ export function App() {
           Settings
         </button>
       </header>
+      {startupWarning && (
+        <p role="status" className="result result-failed">
+          {startupWarning}
+        </p>
+      )}
       <CommandInput state={state} onSubmit={submit} focusSignal={focusSignal} />
       <CancelButton state={state} onCancel={cancel} />
       <ResultView result={lastResult} />

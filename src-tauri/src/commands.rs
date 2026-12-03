@@ -55,7 +55,6 @@ pub fn save_settings(
 ) -> Result<(), String> {
     settings::validate(&settings).map_err(|err| err.to_string())?;
 
-    let previous = lock(&active.0).settings.clone();
     let registered = lock(&app.state::<shortcut::ActiveShortcut>().0).clone();
     let shortcut_changed = registered.as_deref() != Some(settings.shortcut.as_str());
     if shortcut_changed {
@@ -63,10 +62,14 @@ pub fn save_settings(
     }
 
     if let Err(err) = settings::save(&path.0, &settings) {
+        let mut message = err.to_string();
         if shortcut_changed {
-            let _ = shortcut::register(&app, &previous.shortcut);
+            // Undo to what was actually registered before, not to what the settings say.
+            if let Err(restore_error) = shortcut::restore(&app, registered.as_deref()) {
+                message = format!("{message} {restore_error}");
+            }
         }
-        return Err(err.to_string());
+        return Err(message);
     }
 
     assistant.set_config(settings::build_config(&settings));

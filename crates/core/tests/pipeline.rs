@@ -404,3 +404,70 @@ fn cancelled_command_finishing_late_does_not_end_a_running_one() {
     assert_eq!(f.assistant.state(), AssistantState::Idle);
     assert_eq!(finished_count(&f.events), 1);
 }
+
+fn config_with_app(name: &str, exe: &str) -> SafetyConfig {
+    let mut cfg = SafetyConfig::default_windows();
+    cfg.apps.insert(name.into(), PathBuf::from(exe));
+    cfg
+}
+
+#[test]
+fn set_config_makes_a_new_app_openable_on_the_next_command() {
+    let os = MockOs::default();
+    let f = fixture(os.clone());
+    assert!(matches!(
+        f.assistant.submit("open foo"),
+        ActionResult::Failed { .. }
+    ));
+    f.assistant.set_config(config_with_app("foo", "foo.exe"));
+    assert!(matches!(
+        f.assistant.submit("open foo"),
+        ActionResult::Ok { .. }
+    ));
+    assert!(os
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|c| c.contains("foo.exe")));
+}
+
+#[test]
+fn set_config_during_a_running_command_does_not_change_it_and_does_not_deadlock() {
+    let (os, gates) = gated(2);
+    let f = fixture(os);
+    let first = {
+        let a = Arc::clone(&f.assistant);
+        std::thread::spawn(move || a.submit("open notepad"))
+    };
+    gates.started.recv().unwrap(); // first command is parked inside the OS call
+    f.assistant.set_config(config_with_app("foo", "foo.exe"));
+    gates.release[0].send(()).unwrap();
+    assert!(matches!(first.join().unwrap(), ActionResult::Ok { .. }));
+    gates.release[1].send(()).unwrap(); // the next launch must not block
+    assert!(matches!(
+        f.assistant.submit("open foo"),
+        ActionResult::Ok { .. }
+    ));
+}
+
+#[test]
+fn busy_rejection_is_written_to_the_audit_log() {
+    let (os, gates) = gated(1);
+    let f = fixture(os);
+    let first = {
+        let a = Arc::clone(&f.assistant);
+        std::thread::spawn(move || a.submit("open notepad"))
+    };
+    gates.started.recv().unwrap();
+    let rejected = f.assistant.submit("open calculator");
+    assert!(matches!(rejected, ActionResult::Failed { .. }));
+    gates.release[0].send(()).unwrap();
+    first.join().unwrap();
+    let log = std::fs::read_to_string(&f.audit_path).unwrap();
+    let busy_line = log
+        .lines()
+        .find(|l| l.contains("open calculator"))
+        .expect("busy rejection should be audited");
+    assert!(busy_line.contains("Failed"), "{busy_line}");
+}

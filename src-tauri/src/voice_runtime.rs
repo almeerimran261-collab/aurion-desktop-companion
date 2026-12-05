@@ -47,6 +47,25 @@ struct Shared {
     /// Wakes a waiting watchdog when its session ends early.
     changed: Condvar,
     wav_counter: AtomicU64,
+    /// Transcription workers still running, so Quit can wait for the recognizer to be
+    /// stopped and its WAV deleted.
+    workers: Mutex<usize>,
+    idle: Condvar,
+}
+
+/// Counts a running transcription worker; dropped when the worker ends, panics included.
+struct WorkerGuard(Arc<Shared>);
+
+impl Drop for WorkerGuard {
+    fn drop(&mut self) {
+        let mut count = self
+            .0
+            .workers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *count -= 1;
+        self.0.idle.notify_all();
+    }
 }
 
 struct Session {
@@ -114,6 +133,8 @@ impl VoiceRuntime {
                 }),
                 changed: Condvar::new(),
                 wav_counter: AtomicU64::new(0),
+                workers: Mutex::new(0),
+                idle: Condvar::new(),
             }),
         }
     }
@@ -142,6 +163,33 @@ impl VoiceRuntime {
         let shared = &self.shared;
         let session = shared.lock();
         shared.cancel_locked(session);
+    }
+
+    /// For quitting: `on_cancel`, then wait up to `wait` for any transcription worker to stop
+    /// the recognizer and delete its WAV (the process ends right after this). Returns false
+    /// when a worker was still running at the deadline; a leftover WAV is then removed by the
+    /// sweep at the next start.
+    pub fn shutdown(&self, wait: Duration) -> bool {
+        self.on_cancel();
+        let deadline = Instant::now() + wait;
+        let mut count = self
+            .shared
+            .workers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        while *count > 0 {
+            let now = Instant::now();
+            if now >= deadline {
+                return false;
+            }
+            count = self
+                .shared
+                .idle
+                .wait_timeout(count, deadline - now)
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .0;
+        }
+        true
     }
 
     /// The main window is being hidden or minimized (every path goes through
@@ -271,9 +319,15 @@ impl Shared {
         session.token = token.clone();
         drop(session);
 
+        *this
+            .workers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) += 1;
         let worker = Arc::clone(this);
+        let guard = WorkerGuard(Arc::clone(this));
         Some(std::thread::spawn(move || {
-            worker.transcribe(generation, wav, recording, token)
+            worker.transcribe(generation, wav, recording, token);
+            drop(guard);
         }))
     }
 
@@ -357,6 +411,37 @@ impl Drop for TempWav<'_> {
     }
 }
 
+/// Deletes `aurion-voice-*.wav` files in `dir` last changed more than `max_age` before `now`
+/// and returns how many it removed. Run at start-up: a crash or a forced quit during
+/// recognition can leave a recording behind. Nothing else is touched, only exact matches of
+/// that pattern that are plain files, and the age keeps another running instance's file safe.
+pub fn sweep_stale_recordings(dir: &Path, now: SystemTime, max_age: Duration) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if !(name.starts_with("aurion-voice-") && name.ends_with(".wav")) {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else { continue };
+        if !meta.is_file() {
+            continue;
+        }
+        let old_enough = meta
+            .modified()
+            .ok()
+            .and_then(|modified| now.duration_since(modified).ok())
+            .is_some_and(|age| age > max_age);
+        if old_enough && std::fs::remove_file(entry.path()).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
 fn remove_wav(path: &Path) {
     match std::fs::remove_file(path) {
         Ok(()) => {}
@@ -389,6 +474,48 @@ mod tests {
         fn transcribe(&self, _: &Path, _: &CancelToken) -> Result<String, VoiceError> {
             Ok(String::new())
         }
+    }
+
+    fn touch(dir: &Path, name: &str, age: Duration) -> PathBuf {
+        let path = dir.join(name);
+        let file = std::fs::File::create(&path).unwrap();
+        file.set_modified(SystemTime::now() - age).unwrap();
+        path
+    }
+
+    #[test]
+    fn the_sweep_deletes_only_old_aurion_voice_wavs() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = Duration::from_secs(3600);
+        let stale = touch(dir.path(), "aurion-voice-1-2-3.wav", old);
+        let fresh = touch(dir.path(), "aurion-voice-1-2-4.wav", Duration::from_secs(5));
+        let other_ext = touch(dir.path(), "aurion-voice-1-2-3.txt", old);
+        let other_name = touch(dir.path(), "notes.wav", old);
+        let no_prefix = touch(dir.path(), "my-aurion-voice-1.wav", old);
+        let folder = dir.path().join("aurion-voice-dir.wav");
+        std::fs::create_dir(&folder).unwrap();
+
+        let removed =
+            sweep_stale_recordings(dir.path(), SystemTime::now(), Duration::from_secs(120));
+
+        assert_eq!(removed, 1);
+        assert!(!stale.exists());
+        assert!(
+            fresh.exists(),
+            "a recording a second instance may be using stays"
+        );
+        assert!(other_ext.exists() && other_name.exists() && no_prefix.exists());
+        assert!(folder.is_dir());
+    }
+
+    #[test]
+    fn the_sweep_of_a_missing_folder_is_zero() {
+        let dir = tempfile::tempdir().unwrap();
+        let gone = dir.path().join("nope");
+        assert_eq!(
+            sweep_stale_recordings(&gone, SystemTime::now(), Duration::ZERO),
+            0
+        );
     }
 
     #[test]

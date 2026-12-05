@@ -23,6 +23,13 @@ use crate::voice_runtime::VoiceRuntime;
 /// How long whisper may take on one recording before it is stopped.
 const RECOGNIZER_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// A temporary recording older than this at start-up is a leftover; younger ones may belong
+/// to another running instance.
+const STALE_RECORDING_AGE: Duration = Duration::from_secs(120);
+
+/// How long Quit waits for the recognizer to stop and its recording to be deleted.
+const QUIT_WAIT: Duration = Duration::from_secs(2);
+
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
@@ -56,6 +63,15 @@ pub fn run() {
             let audit_path = data_dir.join("audit.jsonl");
             let settings_path = data_dir.join("settings.json");
             let voice_dir = data_dir.join("voice");
+            // A crash or forced quit during recognition can leave a recording behind.
+            let swept = voice_runtime::sweep_stale_recordings(
+                &std::env::temp_dir(),
+                std::time::SystemTime::now(),
+                STALE_RECORDING_AGE,
+            );
+            if swept > 0 {
+                eprintln!("aurion: deleted {swept} leftover temporary recording(s)");
+            }
             let mut snapshot = settings::load(&settings_path);
 
             let handle = app.handle().clone();
@@ -131,7 +147,8 @@ pub fn run() {
         // Quitting (tray Quit included) never leaves the microphone or the recognizer running.
         if let RunEvent::Exit = event {
             if let Some(runtime) = app.try_state::<Arc<VoiceRuntime>>() {
-                runtime.on_cancel();
+                // Also waits (briefly) for the recognizer to be killed and the WAV removed.
+                runtime.shutdown(QUIT_WAIT);
             }
         }
     });

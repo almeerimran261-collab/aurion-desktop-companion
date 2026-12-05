@@ -462,6 +462,44 @@ fn temp_wav_is_deleted_when_cancelled() {
 }
 
 #[test]
+fn shutdown_waits_for_the_recognizer_to_stop_and_the_wav_to_go() {
+    let stt = Arc::new(FakeStt::new(Reply::BlockUntilCancelled));
+    let entered = stt.entered();
+    let f = fixture(stt.clone());
+
+    assert!(f.runtime.on_press().is_none());
+    let _worker = f.runtime.on_release().unwrap();
+    entered.recv_timeout(WAIT).unwrap();
+    assert!(stt.wav().is_file());
+
+    // No join: shutdown itself must not return before the worker is done.
+    assert!(f.runtime.shutdown(WAIT));
+
+    assert!(!stt.wav().exists());
+    assert_eq!(f.wav_files(), 0);
+    assert!(!f.recorder.is_recording());
+}
+
+#[test]
+fn shutdown_gives_up_after_its_deadline_when_the_recognizer_will_not_stop() {
+    let stt = Arc::new(FakeStt::new(Reply::Gated("open notepad")));
+    let entered = stt.entered();
+    let f = fixture(stt.clone());
+
+    assert!(f.runtime.on_press().is_none());
+    let worker = f.runtime.on_release().unwrap();
+    entered.recv_timeout(WAIT).unwrap();
+
+    let start = Instant::now();
+    assert!(!f.runtime.shutdown(Duration::from_millis(150)));
+    assert!(start.elapsed() < Duration::from_secs(3));
+
+    stt.open_gate();
+    worker.join().unwrap();
+    assert_eq!(f.wav_files(), 0);
+}
+
+#[test]
 fn cancel_while_recording_discards_audio_and_stops_the_recorder() {
     let stt = Arc::new(FakeStt::new(Reply::Text("open notepad")));
     let f = fixture(stt.clone());

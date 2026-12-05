@@ -8,6 +8,7 @@ use contracts::{ActionResult, SettingsSnapshot, UserSettings};
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 
 use crate::shortcut;
+use crate::voice_runtime::VoiceRuntime;
 
 /// Where `settings.json` lives.
 pub struct SettingsPath(pub PathBuf);
@@ -31,9 +32,11 @@ pub async fn submit_command(
         .map_err(|err| err.to_string())
 }
 
-/// Stop whatever the assistant is doing and return to Idle.
+/// Stop whatever the assistant is doing and return to Idle: closes the microphone, throws the
+/// audio away, stops the recognizer and stops speech.
 #[tauri::command]
-pub fn cancel(assistant: State<'_, Arc<Assistant>>) {
+pub fn cancel(assistant: State<'_, Arc<Assistant>>, voice: State<'_, Arc<VoiceRuntime>>) {
+    voice.on_cancel();
     assistant.cancel();
 }
 
@@ -56,16 +59,20 @@ pub fn save_settings(
     settings::validate(&settings).map_err(|err| err.to_string())?;
 
     let registered = lock(&app.state::<shortcut::ActiveShortcut>().0).clone();
-    let shortcut_changed = registered.as_deref() != Some(settings.shortcut.as_str());
+    let wanted = shortcut::Registered {
+        summon: settings.shortcut.clone(),
+        push_to_talk: settings.push_to_talk.clone(),
+    };
+    let shortcut_changed = registered.as_ref() != Some(&wanted);
     if shortcut_changed {
-        shortcut::register(&app, &settings.shortcut)?;
+        shortcut::register(&app, &wanted.summon, &wanted.push_to_talk)?;
     }
 
     if let Err(err) = settings::save(&path.0, &settings) {
         let mut message = err.to_string();
         if shortcut_changed {
             // Undo to what was actually registered before, not to what the settings say.
-            if let Err(restore_error) = shortcut::restore(&app, registered.as_deref()) {
+            if let Err(restore_error) = shortcut::restore(&app, registered.as_ref()) {
                 message = format!("{message} {restore_error}");
             }
         }
@@ -73,6 +80,7 @@ pub fn save_settings(
     }
 
     assistant.set_config(settings::build_config(&settings));
+    assistant.set_speak_replies(settings.speak_replies);
     *lock(&active.0) = SettingsSnapshot {
         settings,
         warning: None,

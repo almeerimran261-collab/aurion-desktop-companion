@@ -25,6 +25,5 @@ models/
 .claude/settings.local.json
 
 # Voice runtime and test recordings (never commit)
-voice/
+/voice/
 aurion-voice-*.wav
-!/crates/voice/

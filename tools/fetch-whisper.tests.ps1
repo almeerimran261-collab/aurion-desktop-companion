@@ -172,6 +172,81 @@ try {
     $leftover = @(Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Directory -Filter 'aurion-whisper-dl-*' -ErrorAction SilentlyContinue)
     Assert-True ($leftover.Count -eq 0) 'download temp folders are cleaned up'
 
+    Write-Host 'Failure handling during install'
+    function Invoke-Capture([hashtable]$Splat) {
+        $items = @(Invoke-WhisperSetup @Splat 6>&1)
+        $rcItem = @($items | Where-Object { $_ -is [int] } | Select-Object -Last 1)
+        $text = ($items | Where-Object { $_ -isnot [int] } | ForEach-Object { $_.ToString() }) -join "`n"
+        return @{ Rc = $rcItem[0]; Text = $text }
+    }
+    function Get-Snapshot([string]$Dir) {
+        $lines = foreach ($i in (Get-ChildItem -LiteralPath $Dir -Force | Sort-Object Name)) {
+            $h = 'locked'
+            try { $h = (Get-FileHash -LiteralPath $i.FullName -Algorithm SHA256).Hash } catch { }
+            "$($i.Name)|$($i.Length)|$h"
+        }
+        return ($lines -join "`n")
+    }
+    function New-OldVoiceDir([string]$Name) {
+        $d = New-TempDir $Name
+        [IO.File]::WriteAllText((Join-Path $d 'whisper-cli.exe'), 'OLD EXE')
+        [IO.File]::WriteAllText((Join-Path $d 'whisper.dll'), 'OLD DLL')
+        [IO.File]::WriteAllText((Join-Path $d 'ggml-base.en.bin'), 'OLD MODEL')
+        return $d
+    }
+    $splatBase = @{ Model = 'base.en'; Pins = $pins; Downloader = $okDownloader }
+
+    # (a) a locked destination file must fail the run and never print the success line
+    $vLock = New-OldVoiceDir 'voice-lock'
+    $lock = [IO.File]::Open((Join-Path $vLock 'whisper.dll'), 'Open', 'Read', 'None')
+    try {
+        $r = Invoke-Capture ($splatBase + @{ VoiceDir = $vLock })
+    } finally { $lock.Dispose() }
+    Assert-True ($r.Rc -eq 1) 'locked destination file returns 1'
+    Assert-True ($r.Text -notmatch 'Voice is set up\.') 'locked destination never prints the success line'
+    Assert-True ($r.Text -match 'whisper\.dll') 'locked destination failure names the file'
+    Assert-True ([IO.File]::ReadAllText((Join-Path $vLock 'whisper-cli.exe')) -eq 'OLD EXE') 'whisper-cli.exe is replaced last, so it is still the old one'
+    Assert-True (@(Get-ChildItem -LiteralPath $vLock -Filter '*.aurion-part').Count -eq 0) 'no .aurion-part files left after a rename failure'
+
+    # (b) failure while staging the model leaves the voice folder byte-identical
+    $vStage = New-OldVoiceDir 'voice-stagefail'
+    $blocker = [IO.File]::Open((Join-Path $vStage 'ggml-base.en.bin.aurion-part'), 'Create', 'ReadWrite', 'None')
+    try {
+        $before = Get-Snapshot $vStage
+        $r = Invoke-Capture ($splatBase + @{ VoiceDir = $vStage })
+        $after = Get-Snapshot $vStage
+    } finally { $blocker.Dispose() }
+    Assert-True ($r.Rc -eq 1) 'failure staging the model returns 1'
+    Assert-True ($r.Text -notmatch 'Voice is set up\.') 'failure staging the model never prints the success line'
+    Assert-True ($before -eq $after) 'failure staging the model leaves the voice folder byte-identical'
+
+    # (c) honest -VerifyOnly wording
+    $r = Invoke-Capture @{ Model = 'base.en'; VoiceDir = $voice; Pins = $pins; Downloader = $dl; VerifyOnly = $true }
+    Assert-True ($r.Rc -eq 1) '(sanity) tampered model still fails verify'
+    Install-StagedFile -Source $modelFixture -Dest (Join-Path $voice 'ggml-base.en.bin')
+    $r = Invoke-Capture @{ Model = 'base.en'; VoiceDir = $voice; Pins = $pins; Downloader = $dl; VerifyOnly = $true }
+    Assert-True ($r.Rc -eq 0) '-VerifyOnly passes after restoring the model'
+    Assert-True ($r.Text -match 'not hash-checked') '-VerifyOnly says whisper-cli.exe is not hash-checked'
+    Assert-True ($r.Text -notmatch 'Voice files verified') '-VerifyOnly does not claim everything was verified'
+
+    # (d) dot-sourcing must not leak strict mode into the caller
+    $leak = $false
+    try { $null = $aurionUndefinedVariable } catch { $leak = $true }
+    Assert-True (-not $leak) 'dot-sourcing does not leave Set-StrictMode on in the caller'
+
+    # (e) .gitignore hides the runtime folder at the repo root only
+    $repo = Split-Path -Parent $PSScriptRoot
+    if (Get-Command git -ErrorAction SilentlyContinue) {
+        foreach ($p in @('src-tauri/src/voice/mod.rs', 'ui/src/voice/a.ts', 'crates/voice/src/voice/x.rs', 'tools/voice/x.ps1', 'crates/voice/src/lib.rs')) {
+            & git -C $repo check-ignore -q -- $p 2>$null
+            Assert-True ($LASTEXITCODE -ne 0) ".gitignore does not hide $p"
+        }
+        & git -C $repo check-ignore -q -- 'voice/x' 2>$null
+        Assert-True ($LASTEXITCODE -eq 0) '.gitignore hides voice/x at the repo root'
+        & git -C $repo check-ignore -q -- 'aurion-voice-1.wav' 2>$null
+        Assert-True ($LASTEXITCODE -eq 0) '.gitignore hides aurion-voice-*.wav'
+    }
+
     Write-Host 'Script as a separate process (-VerifyOnly with wrong files)'
     $voiceProc = New-TempDir 'voice-proc'
     [IO.File]::WriteAllText((Join-Path $voiceProc 'ggml-base.en.bin'), 'not the real model')

@@ -19,11 +19,10 @@ param(
     [switch]$VerifyOnly
 )
 
-Set-StrictMode -Version 2.0
-
 # =====================================================================================================
 # PINNED VALUES - the ONLY place URLs, sizes and hashes live. To bump a version, edit this block only.
-# They are deliberately not parameters and not read from the environment.
+# They are deliberately not parameters and not read from the environment. (The only env var, AURION_VOICE_DIR,
+# is a test/override hook for the voice folder; it cannot change any pin or URL.)
 # =====================================================================================================
 $script:Pins = @{
     Zip    = @{
@@ -52,7 +51,7 @@ $script:Pins = @{
 $script:MaxExtractedBytes = 500MB   # zip-bomb guard on the uncompressed size of what we extract
 
 function Get-DefaultVoiceDir {
-    # AURION_VOICE_DIR exists so the self-test never touches the real folder.
+    # AURION_VOICE_DIR is a test/override hook for the voice FOLDER only; it cannot change pins or URLs.
     if ($env:AURION_VOICE_DIR) { return $env:AURION_VOICE_DIR }
     return (Join-Path $env:APPDATA 'dev.aurion.desktop\voice')
 }
@@ -118,6 +117,7 @@ function Expand-WhisperZip {
         $names = @($wanted | ForEach-Object { $_.Name.ToLowerInvariant() })
         if ($names.Count -ne @($names | Select-Object -Unique).Count) { throw 'Archive has duplicate file names; refusing.' }
         if (-not ($names -contains 'whisper-cli.exe')) { throw 'Archive does not contain whisper-cli.exe.' }
+        # Zip-bomb guard: trusts declared entry sizes only because the zip's SHA-256 is pinned and verified first.
         $total = 0L
         foreach ($e in $wanted) { $total += $e.Length }
         if ($total -gt $script:MaxExtractedBytes) { throw 'Archive expands to an unexpected size; refusing.' }
@@ -140,8 +140,8 @@ function Install-StagedFile {
     param([Parameter(Mandatory)][string]$Source, [Parameter(Mandatory)][string]$Dest)
     $part = $Dest + '.aurion-part'
     try {
-        Copy-Item -LiteralPath $Source -Destination $part -Force
-        Move-Item -LiteralPath $part -Destination $Dest -Force
+        Copy-Item -LiteralPath $Source -Destination $part -Force -ErrorAction Stop
+        Move-Item -LiteralPath $part -Destination $Dest -Force -ErrorAction Stop
     } finally {
         if (Test-Path -LiteralPath $part) { Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue }
     }
@@ -166,7 +166,7 @@ function Invoke-VerifyOnly {
         Write-Host 'MISSING   whisper-cli.exe'; $bad++
     }
     if ($bad -gt 0) { Write-Host "$bad problem(s). Run the script without -VerifyOnly to repair."; return 1 }
-    Write-Host 'Voice files verified.'
+    Write-Host 'Model verified (size and SHA-256). whisper-cli.exe is present (not hash-checked). DLLs not checked.'
     return 0
 }
 
@@ -180,6 +180,8 @@ function Invoke-WhisperSetup {
         [hashtable]$Pins = $script:Pins,
         [scriptblock]$Downloader = { param($Url, $OutFile) Invoke-SecureDownload -Url $Url -OutFile $OutFile }
     )
+    Set-StrictMode -Version 2.0   # function scope only; does not leak into a dot-sourcing caller
+    $ErrorActionPreference = 'Stop'
     $modelPin = $Pins.Models[$Model]
     $zipPin = $Pins.Zip
     Write-Host "Voice folder: $VoiceDir"
@@ -213,13 +215,47 @@ function Invoke-WhisperSetup {
         $stage = Join-Path $tmp 'stage'
         $extracted = @(Expand-WhisperZip -ZipPath $zipFile -StagingDir $stage)
 
-        New-Item -ItemType Directory -Path $VoiceDir -Force | Out-Null
-        foreach ($name in $extracted) {
-            Install-StagedFile -Source (Join-Path $stage $name) -Dest (Join-Path $VoiceDir $name)
-            Write-Host "Installed $name  $(Format-Size (Get-Item -LiteralPath (Join-Path $VoiceDir $name)).Length)"
+        New-Item -ItemType Directory -Path $VoiceDir -Force -ErrorAction Stop | Out-Null
+
+        # Step 1: stage EVERY file as <name>.aurion-part in the voice folder. A failure here touches no real file.
+        $exeName = @($extracted | Where-Object { $_ -ieq 'whisper-cli.exe' })[0]
+        $dllNames = @($extracted | Where-Object { $_ -ine 'whisper-cli.exe' })
+        $plan = @()
+        foreach ($n in $dllNames) { $plan += , @{ Name = $n; Source = (Join-Path $stage $n) } }
+        $plan += , @{ Name = $exeName; Source = (Join-Path $stage $exeName) }
+        $plan += , @{ Name = $modelPin.FileName; Source = $modelFile }
+        foreach ($item in $plan) { $item.Dest = Join-Path $VoiceDir $item.Name; $item.Part = $item.Dest + '.aurion-part' }
+        try {
+            foreach ($item in $plan) { Copy-Item -LiteralPath $item.Source -Destination $item.Part -Force -ErrorAction Stop }
+
+            # Step 2: rename into place, model first and whisper-cli.exe LAST (the set only looks complete at the end).
+            $byName = @{}
+            foreach ($item in $plan) { $byName[$item.Name] = $item }
+            $order = @($byName[$modelPin.FileName]) + @($dllNames | ForEach-Object { $byName[$_] }) + @($byName[$exeName])
+            $replaced = @()
+            foreach ($item in $order) {
+                try {
+                    Move-Item -LiteralPath $item.Part -Destination $item.Dest -Force -ErrorAction Stop
+                } catch {
+                    $done = if ($replaced.Count -gt 0) { $replaced -join ', ' } else { '(none)' }
+                    throw "Could not replace $($item.Name): $($_.Exception.Message) Already replaced in this run: $done. The voice folder may hold a mix of old and new files; close AURION and run the script again."
+                }
+                $replaced += $item.Name
+            }
+        } finally {
+            foreach ($item in $plan) {
+                if (Test-Path -LiteralPath $item.Part) { Remove-Item -LiteralPath $item.Part -Force -ErrorAction SilentlyContinue }
+            }
         }
-        Install-StagedFile -Source $modelFile -Dest (Join-Path $VoiceDir $modelPin.FileName)
-        Write-Host "Installed $($modelPin.FileName)  $(Format-Size (Get-Item -LiteralPath (Join-Path $VoiceDir $modelPin.FileName)).Length)"
+
+        # Step 3: confirm everything is really in place before claiming success.
+        if (-not (Test-FileHash -Path (Join-Path $VoiceDir $modelPin.FileName) -ExpectedSha256 $modelPin.Sha256 -ExpectedSize $modelPin.Size)) {
+            throw "$($modelPin.FileName) in the voice folder does not match the pinned value after install."
+        }
+        foreach ($item in $plan) {
+            if (-not (Test-Path -LiteralPath $item.Dest -PathType Leaf)) { throw "$($item.Name) is missing after install." }
+            Write-Host "Installed $($item.Name)  $(Format-Size (Get-Item -LiteralPath $item.Dest).Length)"
+        }
 
         if ($Model -ne 'base.en') {
             Write-Host "Note: AURION currently reads ggml-base.en.bin only. $($modelPin.FileName) is installed next to it but is NOT used unless the app is configured for it."

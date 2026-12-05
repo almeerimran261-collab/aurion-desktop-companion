@@ -36,7 +36,7 @@ After a real run, a person confirms it worked:
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\fetch-whisper.ps1 -VerifyOnly
 ```
 
-It should print `OK` for the model and `whisper-cli.exe`, then `Voice files verified.` You can also compare by hand:
+It should print `OK` for the model and `whisper-cli.exe`, then a line saying the model is verified and `whisper-cli.exe` is present (the exe and DLLs are not hash-checked) You can also compare by hand:
 
 ```
 Get-FileHash "$env:APPDATA\dev.aurion.desktop\voice\ggml-base.en.bin" -Algorithm SHA256

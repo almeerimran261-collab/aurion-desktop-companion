@@ -1,6 +1,7 @@
 pub mod commands;
 pub mod shortcut;
 mod tray;
+pub mod voice_runtime;
 
 use std::sync::Arc;
 

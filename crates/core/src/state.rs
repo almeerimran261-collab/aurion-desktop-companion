@@ -63,7 +63,8 @@ impl StateMachine {
             (Idle | Listening, BeginProcessing) => Processing,
             (Processing, ResponseReady) => Speaking,
             (Processing | Speaking, ActionSucceeded) => Idle,
-            (Processing | Speaking, ActionFailed) => Error,
+            // From Listening: the listen produced nothing usable (silence, recognizer error).
+            (Listening | Processing | Speaking, ActionFailed) => Error,
             (Error, Reset) => Idle,
             (state, input) => return Err(TransitionError { state, input }),
         };
@@ -135,5 +136,19 @@ mod tests {
         assert_eq!(m.handle(StateInput::BeginProcessing), Ok(Processing));
         assert_eq!(m.handle(StateInput::ResponseReady), Ok(Speaking));
         assert_eq!(m.handle(StateInput::ActionSucceeded), Ok(Idle));
+    }
+
+    #[test]
+    fn listening_then_action_failed_goes_to_error() {
+        let mut m = machine_in(Listening);
+        assert_eq!(m.handle(StateInput::ActionFailed), Ok(Error));
+        assert_eq!(m.state(), Error);
+    }
+
+    #[test]
+    fn listening_success_without_processing_is_still_rejected() {
+        let mut m = machine_in(Listening);
+        assert!(m.handle(StateInput::ActionSucceeded).is_err());
+        assert_eq!(m.state(), Listening);
     }
 }

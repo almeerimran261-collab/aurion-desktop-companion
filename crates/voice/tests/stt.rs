@@ -59,7 +59,25 @@ fn transcribe_times_out_a_hung_recognizer() {
         .transcribe(&wav(dir.path(), "hang.wav"), &CancelToken::new())
         .unwrap_err();
     assert!(start.elapsed() < Duration::from_secs(3));
-    assert!(matches!(&err, VoiceError::Transcription(m) if m == "took too long"));
+    assert!(
+        matches!(&err, VoiceError::Transcription(m) if m == "Speech recognition took too long.")
+    );
+}
+
+#[test]
+fn transcribe_drops_whispers_trailing_full_stop() {
+    let (dir, w) = setup(Duration::from_secs(10));
+    let out = w.transcribe(&wav(dir.path(), "punct.wav"), &CancelToken::new());
+    assert_eq!(out.unwrap(), "Open Notepad");
+}
+
+#[test]
+fn transcribe_treats_a_junk_phrase_as_heard_nothing() {
+    let (dir, w) = setup(Duration::from_secs(10));
+    let err = w
+        .transcribe(&wav(dir.path(), "noise.wav"), &CancelToken::new())
+        .unwrap_err();
+    assert!(matches!(&err, VoiceError::Transcription(m) if m == "I didn't hear anything."));
 }
 
 #[test]

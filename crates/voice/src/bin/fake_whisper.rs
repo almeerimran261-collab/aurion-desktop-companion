@@ -13,6 +13,8 @@ fn main() {
     match name.as_str() {
         "silence.wav" => println!("[BLANK_AUDIO]"),
         "speech.wav" => println!("open notepad"),
+        "punct.wav" => println!(" Open Notepad."),
+        "noise.wav" => println!(" Thank you."),
         "long.wav" => println!("{}", "a".repeat(10_000)),
         "crash.wav" => std::process::exit(1),
         "hang.wav" => std::thread::sleep(std::time::Duration::from_secs(30)),

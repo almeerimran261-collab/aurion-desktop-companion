@@ -364,6 +364,20 @@ fn press_then_release_runs_the_transcript_as_a_command() {
 }
 
 #[test]
+fn a_transcript_with_whispers_full_stop_still_launches_the_app() {
+    let stt = Arc::new(FakeStt::new(Reply::Text(" Open Notepad.")));
+    let f = fixture(stt);
+
+    f.say();
+
+    let calls = f.os.calls();
+    assert_eq!(calls.len(), 1, "calls: {calls:?}");
+    assert!(calls[0].starts_with("launch ") && calls[0].ends_with("notepad.exe"));
+    assert!(matches!(f.finished().as_slice(), [ActionResult::Ok { .. }]));
+    assert_eq!(f.assistant.state(), AssistantState::Idle);
+}
+
+#[test]
 fn auto_repeat_presses_start_recording_once() {
     let stt = Arc::new(FakeStt::new(Reply::Text("open notepad")));
     let f = fixture(stt.clone());

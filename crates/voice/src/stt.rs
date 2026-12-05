@@ -137,7 +137,9 @@ impl SttEngine for WhisperCli {
             if Instant::now() >= deadline {
                 stop(&mut child);
                 let _ = reader.join();
-                return Err(VoiceError::Transcription("took too long".into()));
+                return Err(VoiceError::Transcription(
+                    "Speech recognition took too long.".into(),
+                ));
             }
             std::thread::sleep(POLL);
         };
@@ -173,14 +175,47 @@ pub fn clean_transcript(raw: &str) -> Option<String> {
         }
     }
     let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if !collapsed
-        .chars()
-        .any(|c| !(c.is_ascii_punctuation() || c.is_whitespace()))
-    {
+    // Whisper writes short phrases like " Open Notepad." Only the edges are trimmed, so a
+    // dot inside "github.com" or a "?v=" inside a link stays.
+    let trimmed = collapsed.trim_matches(is_edge_noise);
+    // Symbols such as music notes or an ellipsis are not speech.
+    if !trimmed.chars().any(char::is_alphanumeric) {
         return None;
     }
-    let capped: String = collapsed.chars().take(MAX_TRANSCRIPT_CHARS).collect();
-    Some(capped.trim_end().to_string())
+    let lowered = trimmed.to_lowercase();
+    if JUNK_PHRASES.contains(&lowered.as_str()) {
+        return None;
+    }
+    let capped: String = trimmed.chars().take(MAX_TRANSCRIPT_CHARS).collect();
+    Some(capped.trim_end_matches(is_edge_noise).to_string())
+}
+
+/// Whole transcripts the recognizer tends to invent on silence or noise.
+const JUNK_PHRASES: [&str; 5] = ["thank you", "thanks for watching", "thanks", "you", "bye"];
+
+fn is_edge_noise(c: char) -> bool {
+    c.is_whitespace()
+        || matches!(
+            c,
+            '.' | ','
+                | '!'
+                | '?'
+                | ';'
+                | ':'
+                | '"'
+                | '\''
+                | '\u{3002}'
+                | '\u{2026}'
+                | '\u{FF01}'
+                | '\u{FF1F}'
+                | '\u{FF0C}'
+                | '\u{FF1B}'
+                | '\u{FF1A}'
+                | '\u{201C}'
+                | '\u{201D}'
+                | '\u{2018}'
+                | '\u{2019}'
+        )
 }
 
 #[cfg(test)]
@@ -212,8 +247,71 @@ mod tests {
     }
 
     #[test]
+    fn clean_transcript_trims_whispers_edge_punctuation() {
+        assert_eq!(
+            clean_transcript(" Open Notepad."),
+            Some("Open Notepad".into())
+        );
+        assert_eq!(
+            clean_transcript(" Open GitHub."),
+            Some("Open GitHub".into())
+        );
+        assert_eq!(
+            clean_transcript(" Go to YouTube."),
+            Some("Go to YouTube".into())
+        );
+        assert_eq!(clean_transcript(" Cancel."), Some("Cancel".into()));
+        assert_eq!(
+            clean_transcript("\"Open Notepad!\""),
+            Some("Open Notepad".into())
+        );
+        assert_eq!(
+            clean_transcript("\u{2026}open notepad\u{3002}"),
+            Some("open notepad".into())
+        );
+        assert_eq!(
+            clean_transcript("\u{FF1F}open notepad\u{FF01}"),
+            Some("open notepad".into())
+        );
+    }
+
+    #[test]
+    fn clean_transcript_keeps_inner_punctuation() {
+        assert_eq!(
+            clean_transcript("open github.com."),
+            Some("open github.com".into())
+        );
+        assert_eq!(
+            clean_transcript("go to youtube.com/watch?v=x."),
+            Some("go to youtube.com/watch?v=x".into())
+        );
+    }
+
+    #[test]
+    fn clean_transcript_treats_symbols_and_junk_phrases_as_nothing() {
+        assert_eq!(clean_transcript("\u{266A}"), None);
+        assert_eq!(clean_transcript("\u{2026}"), None);
+        assert_eq!(clean_transcript(" \u{266A} \u{266A} "), None);
+        for junk in [
+            "Thank you.",
+            " you",
+            "Thanks for watching!",
+            "THANKS.",
+            "Bye.",
+            "thank you",
+        ] {
+            assert_eq!(clean_transcript(junk), None, "{junk}");
+        }
+        // Real commands that merely contain those words survive.
+        assert_eq!(
+            clean_transcript("open you tube"),
+            Some("open you tube".into())
+        );
+    }
+
+    #[test]
     fn clean_transcript_caps_at_500_chars_on_char_boundary() {
-        let out = clean_transcript(&"😀".repeat(800)).unwrap();
+        let out = clean_transcript(&"\u{e9}".repeat(800)).unwrap();
         assert_eq!(out.chars().count(), 500);
     }
 }

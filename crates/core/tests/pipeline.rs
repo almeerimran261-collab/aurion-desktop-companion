@@ -958,3 +958,28 @@ fn voice_transcript_with_unsafe_request_is_still_refused() {
         "open file C:\\Windows\\system32\\evil.vbe"
     );
 }
+
+#[test]
+fn whisper_style_phrases_run_after_the_transcript_is_cleaned() {
+    for (heard, call) in [
+        (" Open Notepad.", "launch"),
+        (" Open GitHub.", "open_url https://github.com"),
+        (" Go to YouTube.", "open_url https://www.youtube.com"),
+    ] {
+        let os = MockOs::default();
+        let tts = Arc::new(FakeTts::new());
+        let f = voice_fixture(os.clone(), &tts);
+        f.assistant.start_listening().unwrap();
+
+        let text = voice::clean_transcript(heard).expect("has content");
+        let result = f.assistant.submit_voice(&text);
+
+        assert!(
+            matches!(result, ActionResult::Ok { .. }),
+            "{heard}: {result:?}"
+        );
+        let calls = os.calls.lock().unwrap().clone();
+        assert_eq!(calls.len(), 1, "{heard}");
+        assert!(calls[0].starts_with(call), "{heard}: {calls:?}");
+    }
+}

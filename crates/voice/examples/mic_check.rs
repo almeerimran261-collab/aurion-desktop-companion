@@ -23,6 +23,7 @@ fn main() {
             println!("sample rate: {}", recording.sample_rate);
             println!("channels: {}", recording.channels);
             println!("peak level: {peak:.4}");
+            println!("ignored audio glitches: {}", recorder.glitch_count());
         }
         Err(err) => eprintln!("Could not finish recording: {err}"),
     }

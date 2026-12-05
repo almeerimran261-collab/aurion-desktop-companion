@@ -41,6 +41,7 @@ Type a command such as `open github`, `open notepad` or `open folder D:\work`, a
 
 - **"I can't find a microphone.":** plug in or enable a microphone and try again.
 - **"Windows isn't letting me use the microphone.":** open Windows Settings > Privacy & security > Microphone, turn on microphone access and allow desktop apps to use it.
+- **"The microphone stopped working (...).":** the reason is in the brackets, for example the device was disconnected or is busy. Plug it back in or close other apps that use it, then try again. Brief audio buffer glitches are ignored and do not cause this message.
 - **"Speech recognition isn't set up yet. Run tools\fetch-whisper.ps1 to download it.":** run the script (see [tools/README.md](tools/README.md)).
 - **Push-to-talk key already in use by another program:** AURION says so on save or at start-up. The summon key still works. Choose another push-to-talk key in Settings.
 - **"I didn't hear anything.":** nothing was recorded or understood. Hold the key a little longer, speak closer to the microphone, and check the right microphone is the Windows default. Very short or empty results, and common phrases the recognizer invents on silence such as "thank you", are treated the same way.

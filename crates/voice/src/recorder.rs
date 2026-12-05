@@ -2,7 +2,7 @@
 //! `stop`/`cancel` (or until the recording cap is reached). Audio is kept in
 //! memory only and is never written to disk by this crate.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -72,14 +72,99 @@ fn recording_error(what: &str, err: &cpal::Error) -> VoiceError {
     VoiceError::Recording(error_message(what, err))
 }
 
+/// A short human reason for the main fatal kinds, `None` for the rest.
+fn short_reason(kind: cpal::ErrorKind) -> Option<&'static str> {
+    use cpal::ErrorKind as K;
+    match kind {
+        K::DeviceNotAvailable => Some("device was disconnected"),
+        K::DeviceBusy => Some("device is busy"),
+        K::StreamInvalidated => Some("audio settings changed"),
+        K::HostUnavailable => Some("Windows audio service is not available"),
+        K::ResourceExhausted => Some("the computer ran out of resources"),
+        K::UnsupportedConfig | K::UnsupportedOperation => Some("settings not supported"),
+        _ => None,
+    }
+}
+
 fn error_message(what: &str, err: &cpal::Error) -> String {
-    let denied = err.kind() == cpal::ErrorKind::PermissionDenied;
-    let lead = if denied {
-        "Windows isn't letting me use the microphone."
-    } else {
-        what
-    };
-    format!("{lead} {PRIVACY_HINT}")
+    let kind = err.kind();
+    if kind == cpal::ErrorKind::PermissionDenied {
+        return format!("Windows isn't letting me use the microphone. {PRIVACY_HINT}");
+    }
+    let what = what.trim_end_matches('.');
+    match short_reason(kind) {
+        Some(reason) => format!(
+            "{what} ({reason}). Check that the microphone is plugged in and not used by another app."
+        ),
+        None => format!("{what} ({err}). Check that the microphone is plugged in and not used by another app."),
+    }
+}
+
+/// Whether a stream error means the microphone can no longer be trusted.
+/// Unknown kinds (the enum is non-exhaustive) stay fatal, so a dead microphone
+/// is reported rather than returned as silence.
+fn is_fatal(kind: cpal::ErrorKind) -> bool {
+    use cpal::ErrorKind as K;
+    match kind {
+        // Not fatal: a buffer underrun/overrun is a momentary glitch; audio keeps flowing.
+        K::Xrun => false,
+        // Not fatal: the stream was rerouted to the new default device and stays active.
+        K::DeviceChanged => false,
+        // Not fatal: only a refused real-time priority; audio is still captured.
+        K::RealtimeDenied => false,
+        K::DeviceBusy
+        | K::DeviceNotAvailable
+        | K::HostUnavailable
+        | K::InvalidInput
+        | K::PermissionDenied
+        | K::ResourceExhausted
+        | K::StreamInvalidated
+        | K::UnsupportedConfig
+        | K::UnsupportedOperation
+        | K::BackendError
+        | K::Other => true,
+        _ => true,
+    }
+}
+
+/// What the stream error callback must do after a stream error.
+#[derive(Debug, PartialEq, Eq)]
+enum StreamAction {
+    /// Carry on recording.
+    Continue,
+    /// The first fatal error was stored: release the microphone.
+    Release,
+}
+
+/// Error state shared between a session's stream callback and `stop`.
+#[derive(Default)]
+struct StreamState {
+    /// The first fatal stream error reported while recording, in plain language.
+    error: Mutex<Option<String>>,
+    /// Number of ignored, non-fatal stream errors (audio glitches).
+    glitches: AtomicUsize,
+}
+
+impl StreamState {
+    /// Decides what to do with a stream error. A non-fatal error only bumps a
+    /// counter (no allocation, no locking: this runs on the audio thread).
+    fn on_stream_error(&self, err: &cpal::Error) -> StreamAction {
+        if !is_fatal(err.kind()) {
+            self.glitches.fetch_add(1, Ordering::Relaxed);
+            return StreamAction::Continue;
+        }
+        let mut guard = lock(&self.error);
+        if guard.is_none() {
+            *guard = Some(error_message("The microphone stopped working.", err));
+            StreamAction::Release
+        } else {
+            StreamAction::Continue
+        }
+    }
+
+    fn glitch_count(&self) -> usize {
+        self.glitches.load(Ordering::Relaxed)
+    }
 }
 
 /// Turns a finished session into the stop result: a stream error that was
@@ -95,8 +180,7 @@ fn finish_session(buffer: SampleBuffer, error: Option<String>) -> Result<Recordi
 struct Active {
     stream: Option<Stream>,
     buffer: Arc<Mutex<SampleBuffer>>,
-    /// The first stream error reported while recording, in plain language.
-    error: Arc<Mutex<Option<String>>>,
+    state: Arc<StreamState>,
 }
 
 /// Closes the microphone of the session that owns `buffer`, from another thread
@@ -117,12 +201,24 @@ fn release_stream_later(slot: Arc<Mutex<Option<Active>>>, buffer: Arc<Mutex<Samp
 /// The real recorder, on the default input device.
 pub struct CpalRecorder {
     active: Arc<Mutex<Option<Active>>>,
+    /// Glitches counted in the most recently finished session.
+    last_glitches: AtomicUsize,
 }
 
 impl CpalRecorder {
     pub fn new() -> Self {
         Self {
             active: Arc::new(Mutex::new(None)),
+            last_glitches: AtomicUsize::new(0),
+        }
+    }
+
+    /// How many harmless audio buffer glitches were ignored in the current
+    /// session, or in the last one if none is running.
+    pub fn glitch_count(&self) -> usize {
+        match lock(&self.active).as_ref() {
+            Some(active) => active.state.glitch_count(),
+            None => self.last_glitches.load(Ordering::Relaxed),
         }
     }
 
@@ -131,7 +227,7 @@ impl CpalRecorder {
         device: &cpal::Device,
         config: cpal::StreamConfig,
         buffer: Arc<Mutex<SampleBuffer>>,
-        error: Arc<Mutex<Option<String>>>,
+        state: Arc<StreamState>,
     ) -> Result<Stream, cpal::Error>
     where
         T: cpal::SizedSample,
@@ -162,18 +258,9 @@ impl CpalRecorder {
                 }
             },
             move |err: cpal::Error| {
-                // Keep the first error; the microphone is released right away and
-                // `stop` reports the failure instead of partial audio.
-                let first = {
-                    let mut guard = lock(&error);
-                    if guard.is_none() {
-                        *guard = Some(error_message("The microphone stopped working.", &err));
-                        true
-                    } else {
-                        false
-                    }
-                };
-                if first {
+                // A fatal error is kept and the microphone is released right away;
+                // `stop` then reports the failure instead of partial audio.
+                if state.on_stream_error(&err) == StreamAction::Release {
                     release_stream_later(Arc::clone(&err_slot), Arc::clone(&err_buffer));
                 }
             },
@@ -221,16 +308,16 @@ impl Recorder for CpalRecorder {
             MAX_RECORDING_SECONDS,
         )));
 
-        let error = Arc::new(Mutex::new(None));
+        let state = Arc::new(StreamState::default());
         let built = match format {
             SampleFormat::F32 => {
-                self.build_stream::<f32>(&device, config, Arc::clone(&buffer), Arc::clone(&error))
+                self.build_stream::<f32>(&device, config, Arc::clone(&buffer), Arc::clone(&state))
             }
             SampleFormat::I16 => {
-                self.build_stream::<i16>(&device, config, Arc::clone(&buffer), Arc::clone(&error))
+                self.build_stream::<i16>(&device, config, Arc::clone(&buffer), Arc::clone(&state))
             }
             SampleFormat::U16 => {
-                self.build_stream::<u16>(&device, config, Arc::clone(&buffer), Arc::clone(&error))
+                self.build_stream::<u16>(&device, config, Arc::clone(&buffer), Arc::clone(&state))
             }
             _ => {
                 return Err(VoiceError::Recording(
@@ -246,7 +333,7 @@ impl Recorder for CpalRecorder {
         *active = Some(Active {
             stream: Some(stream),
             buffer,
-            error,
+            state,
         });
         Ok(())
     }
@@ -258,14 +345,16 @@ impl Recorder for CpalRecorder {
         let Active {
             stream,
             buffer,
-            error,
+            state,
         } = session;
         // Release the microphone before touching the audio.
         drop(stream);
         let mut guard = lock(&buffer);
         let empty = SampleBuffer::new(1, 1, 0);
         let audio = std::mem::replace(&mut *guard, empty);
-        let error = lock(&error).take();
+        self.last_glitches
+            .store(state.glitch_count(), Ordering::Relaxed);
+        let error = lock(&state.error).take();
         finish_session(audio, error)
     }
 
@@ -337,6 +426,90 @@ mod tests {
         buffer.push(&[0.5, 0.5]);
         let recording = finish_session(buffer, None).unwrap();
         assert_eq!(recording.samples.len(), 2);
+    }
+
+    const ALL_KINDS: [(cpal::ErrorKind, bool); 14] = [
+        (cpal::ErrorKind::DeviceBusy, true),
+        (cpal::ErrorKind::DeviceChanged, false),
+        (cpal::ErrorKind::DeviceNotAvailable, true),
+        (cpal::ErrorKind::HostUnavailable, true),
+        (cpal::ErrorKind::InvalidInput, true),
+        (cpal::ErrorKind::PermissionDenied, true),
+        (cpal::ErrorKind::RealtimeDenied, false),
+        (cpal::ErrorKind::ResourceExhausted, true),
+        (cpal::ErrorKind::StreamInvalidated, true),
+        (cpal::ErrorKind::UnsupportedConfig, true),
+        (cpal::ErrorKind::UnsupportedOperation, true),
+        (cpal::ErrorKind::Xrun, false),
+        (cpal::ErrorKind::BackendError, true),
+        (cpal::ErrorKind::Other, true),
+    ];
+
+    #[test]
+    fn is_fatal_classifies_every_kind() {
+        for (kind, fatal) in ALL_KINDS {
+            assert_eq!(is_fatal(kind), fatal, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn xrun_is_not_fatal() {
+        assert!(!is_fatal(cpal::ErrorKind::Xrun));
+    }
+
+    #[test]
+    fn xrun_is_counted_and_ignored() {
+        let state = StreamState::default();
+        let action = state.on_stream_error(&cpal::Error::new(cpal::ErrorKind::Xrun));
+        assert_eq!(action, StreamAction::Continue);
+        assert!(lock(&state.error).is_none());
+        assert_eq!(state.glitch_count(), 1);
+    }
+
+    #[test]
+    fn fatal_error_after_glitches_is_still_recorded_and_releases() {
+        let state = StreamState::default();
+        state.on_stream_error(&cpal::Error::new(cpal::ErrorKind::Xrun));
+        state.on_stream_error(&cpal::Error::new(cpal::ErrorKind::Xrun));
+        let action = state.on_stream_error(&cpal::Error::new(cpal::ErrorKind::DeviceNotAvailable));
+        assert_eq!(action, StreamAction::Release);
+        assert!(lock(&state.error)
+            .as_deref()
+            .is_some_and(|m| m.contains("disconnected")));
+        // Only the first fatal error releases.
+        let again = state.on_stream_error(&cpal::Error::new(cpal::ErrorKind::BackendError));
+        assert_eq!(again, StreamAction::Continue);
+        assert_eq!(state.glitch_count(), 2);
+    }
+
+    #[test]
+    fn finish_session_returns_audio_after_glitches() {
+        let state = StreamState::default();
+        state.on_stream_error(&cpal::Error::new(cpal::ErrorKind::Xrun));
+        let mut buffer = SampleBuffer::new(10, 1, 1);
+        buffer.push(&[0.5, 0.5, 0.5]);
+        let error = lock(&state.error).take();
+        let recording = finish_session(buffer, error).unwrap();
+        assert_eq!(recording.samples.len(), 3);
+    }
+
+    #[test]
+    fn privacy_hint_only_for_permission_denied() {
+        let denied = error_message("x", &cpal::Error::new(cpal::ErrorKind::PermissionDenied));
+        assert!(denied.contains("privacy settings"));
+        assert!(denied.contains("Windows isn't letting me use the microphone."));
+        let gone = error_message(
+            "The microphone stopped working.",
+            &cpal::Error::new(cpal::ErrorKind::DeviceNotAvailable),
+        );
+        assert!(!gone.contains("privacy"));
+        assert!(gone.starts_with("The microphone stopped working (device was disconnected)."));
+        let other = error_message(
+            "I couldn't open the microphone.",
+            &cpal::Error::new(cpal::ErrorKind::BackendError),
+        );
+        assert!(!other.contains("privacy"));
+        assert!(other.contains("I couldn't open the microphone ("));
     }
 
     #[test]

@@ -187,6 +187,9 @@ fn show_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
         let _ = window.show();
+        // Best effort: Windows may refuse to hand over the foreground. Without focus, Esc
+        // would go to the previous app.
+        let _ = window.set_focus();
     }
 }
 

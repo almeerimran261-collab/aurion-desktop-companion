@@ -52,6 +52,36 @@ pnpm.cmd -C ui lint
 
 CI runs `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, `pnpm lint` and `pnpm test` on every pull request.
 
+## Build an installer
+
+From `D:\destop_buddy`, run:
+
+```powershell
+pnpm.cmd -C ui tauri build
+```
+
+The installer appears in `src-tauri/target/release/bundle/nsis/`.
+
+- The first build downloads NSIS, so you need internet, and it takes a while.
+- Whisper and the speech model are **not** bundled. After installing, run `tools\fetch-whisper.ps1` (see `tools/README.md`) to get them.
+- The installer is unsigned, so Windows SmartScreen shows "Windows protected your PC". Click **More info**, then **Run anyway**. This is expected for a test build.
+
+### Smoke test checklist (a person runs this)
+
+- [ ] Install the `.exe` from the folder above.
+- [ ] Launch AURION from the Start menu.
+- [ ] The window and the tray icon both show.
+- [ ] `Ctrl+Alt+A` summons the window.
+- [ ] `open notepad` works.
+- [ ] Changing a setting and saving it in Settings works.
+- [ ] Tick "Start AURION when I sign in to Windows", sign out and back in, and check that AURION starts in the tray without a window.
+- [ ] After running the setup script, push-to-talk with `Ctrl+Alt+V` works.
+- [ ] Uninstalling removes the app and its Startup entry.
+
+### Results of the first test build
+
+Not yet run: a person must run the build and smoke test and record the installer name, size and any problems here.
+
 ## Project layout
 
 ```

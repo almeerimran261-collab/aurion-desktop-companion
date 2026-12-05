@@ -59,20 +59,17 @@ pub fn save_settings(
     settings::validate(&settings).map_err(|err| err.to_string())?;
 
     let registered = lock(&app.state::<shortcut::ActiveShortcut>().0).clone();
-    let wanted = shortcut::Registered {
-        summon: settings.shortcut.clone(),
-        push_to_talk: settings.push_to_talk.clone(),
-    };
-    let shortcut_changed = registered.as_ref() != Some(&wanted);
+    let wanted = shortcut::Registered::both(&settings.shortcut, &settings.push_to_talk);
+    let shortcut_changed = registered != wanted;
     if shortcut_changed {
-        shortcut::register(&app, &wanted.summon, &wanted.push_to_talk)?;
+        shortcut::register(&app, &settings.shortcut, &settings.push_to_talk)?;
     }
 
     if let Err(err) = settings::save(&path.0, &settings) {
         let mut message = err.to_string();
         if shortcut_changed {
             // Undo to what was actually registered before, not to what the settings say.
-            if let Err(restore_error) = shortcut::restore(&app, registered.as_ref()) {
+            if let Err(restore_error) = shortcut::restore(&app, &registered) {
                 message = format!("{message} {restore_error}");
             }
         }

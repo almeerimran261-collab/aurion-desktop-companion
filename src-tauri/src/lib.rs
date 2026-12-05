@@ -78,7 +78,7 @@ pub fn run() {
             app.manage(VoiceKeys(keys));
 
             // Registered last: the push-to-talk handler needs the voice runtime in place.
-            if let Err(message) = shortcut::register(
+            if let Err(message) = shortcut::register_at_startup(
                 app.handle(),
                 &snapshot.settings.shortcut,
                 &snapshot.settings.push_to_talk,

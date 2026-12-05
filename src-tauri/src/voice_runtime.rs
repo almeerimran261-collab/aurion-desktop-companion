@@ -27,6 +27,7 @@ const HEARD_NOTHING: &str = "I didn't hear anything.";
 const RECOGNIZER_CRASHED: &str = "Speech recognition stopped unexpectedly.";
 
 type ShowWindow = Box<dyn Fn() + Send + Sync>;
+type IsVisible = Box<dyn Fn() -> bool + Send + Sync>;
 
 /// Turns push-to-talk key events into voice commands. Cheap to share: all methods take `&self`.
 pub struct VoiceRuntime {
@@ -39,6 +40,8 @@ struct Shared {
     stt: Arc<dyn SttEngine>,
     temp_dir: PathBuf,
     show: ShowWindow,
+    /// True while the window can be seen (shown and not minimized).
+    visible: IsVisible,
     auto_release_after: Duration,
     session: Mutex<Session>,
     /// Wakes a waiting watchdog when its session ends early.
@@ -68,6 +71,7 @@ impl VoiceRuntime {
         cancel: CancelToken,
         temp_dir: PathBuf,
         show: impl Fn() + Send + Sync + 'static,
+        visible: impl Fn() -> bool + Send + Sync + 'static,
     ) -> Self {
         Self::with_auto_release(
             assistant,
@@ -76,11 +80,13 @@ impl VoiceRuntime {
             cancel,
             temp_dir,
             show,
+            visible,
             Duration::from_secs(u64::from(MAX_RECORDING_SECONDS) + 1),
         )
     }
 
     /// Same as `new`, with the watchdog delay given explicitly (tests use a short one).
+    #[allow(clippy::too_many_arguments)]
     pub fn with_auto_release(
         assistant: Arc<Assistant>,
         recorder: Arc<dyn Recorder>,
@@ -88,6 +94,7 @@ impl VoiceRuntime {
         cancel: CancelToken,
         temp_dir: PathBuf,
         show: impl Fn() + Send + Sync + 'static,
+        visible: impl Fn() -> bool + Send + Sync + 'static,
         auto_release_after: Duration,
     ) -> Self {
         Self {
@@ -97,6 +104,7 @@ impl VoiceRuntime {
                 stt,
                 temp_dir,
                 show: Box::new(show),
+                visible: Box::new(visible),
                 auto_release_after,
                 session: Mutex::new(Session {
                     generation: 0,
@@ -136,9 +144,10 @@ impl VoiceRuntime {
         shared.cancel_locked(session);
     }
 
-    /// The main window is being hidden (Esc, close, summon key, tray). The microphone must
-    /// never stay on behind a hidden window, so a recording in progress is cancelled exactly
-    /// like `on_cancel`. Recognition and speech do not use the microphone and carry on.
+    /// The main window is being hidden or minimized (every path goes through
+    /// `window::hide_main` or the minimize handler). The microphone must never stay on
+    /// behind a window nobody can see, so a recording in progress is cancelled exactly like
+    /// `on_cancel`. Recognition and speech do not use the microphone and carry on.
     /// Returns true when it cancelled a recording.
     pub fn on_window_hidden(&self) -> bool {
         let shared = &self.shared;
@@ -198,6 +207,17 @@ impl Shared {
 
         let watchdog = Arc::clone(this);
         std::thread::spawn(move || watchdog.auto_release(generation));
+
+        // The window could have been hidden between `show` and the microphone opening, when
+        // `on_window_hidden` saw nothing recording. Checked with the lock released (asking
+        // the window may wait on the main thread). A hide after this check finds
+        // `recording` already true and cancels it itself.
+        if !(this.visible)() {
+            let session = this.lock();
+            if session.recording && session.generation == generation {
+                this.cancel_locked(session);
+            }
+        }
         None
     }
 
@@ -393,6 +413,7 @@ mod tests {
             CancelToken::new(),
             dir.path().to_path_buf(),
             || {},
+            || true,
             Duration::from_secs(600),
         );
 

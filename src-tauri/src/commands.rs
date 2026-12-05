@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use aurion_core::Assistant;
 use contracts::{ActionResult, SettingsSnapshot, UserSettings};
-use tauri::{AppHandle, Manager, State, WebviewWindow};
+use tauri::{AppHandle, Manager, State};
 
 use crate::autostart;
 use crate::shortcut;
@@ -104,10 +104,8 @@ pub fn save_settings(
 
 /// Hide the window to the tray (used by Escape when nothing is running).
 #[tauri::command]
-pub fn hide_window(window: WebviewWindow, voice: State<'_, Arc<VoiceRuntime>>) {
-    // A hidden window must never leave the microphone on.
-    voice.on_window_hidden();
-    let _ = window.hide();
+pub fn hide_window(app: tauri::AppHandle) {
+    crate::window::hide_main(&app);
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {

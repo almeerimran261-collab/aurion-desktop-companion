@@ -2,7 +2,7 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -213,6 +213,7 @@ struct Fixture {
     os: Arc<MockOs>,
     events: Events,
     shows: Arc<AtomicUsize>,
+    visible: Arc<AtomicBool>,
     audit_path: PathBuf,
     wav_dir: PathBuf,
     _dir: tempfile::TempDir,
@@ -250,6 +251,9 @@ fn fixture_with(stt: Arc<dyn SttEngine>, os: MockOs, auto_release: Option<Durati
     let show = move || {
         shown.fetch_add(1, Ordering::SeqCst);
     };
+    let visible = Arc::new(AtomicBool::new(true));
+    let is_visible = Arc::clone(&visible);
+    let visible_fn = move || is_visible.load(Ordering::SeqCst);
     let recorder_dyn: Arc<dyn Recorder> = recorder.clone();
     let runtime = match auto_release {
         None => VoiceRuntime::new(
@@ -259,6 +263,7 @@ fn fixture_with(stt: Arc<dyn SttEngine>, os: MockOs, auto_release: Option<Durati
             CancelToken::new(),
             wav_dir.clone(),
             show,
+            visible_fn,
         ),
         Some(after) => VoiceRuntime::with_auto_release(
             Arc::clone(&assistant),
@@ -267,6 +272,7 @@ fn fixture_with(stt: Arc<dyn SttEngine>, os: MockOs, auto_release: Option<Durati
             CancelToken::new(),
             wav_dir.clone(),
             show,
+            visible_fn,
             after,
         ),
     };
@@ -277,6 +283,7 @@ fn fixture_with(stt: Arc<dyn SttEngine>, os: MockOs, auto_release: Option<Durati
         os,
         events,
         shows,
+        visible,
         audit_path,
         wav_dir,
         _dir: dir,
@@ -476,6 +483,25 @@ fn hiding_the_window_while_recording_turns_the_microphone_off() {
 }
 
 #[test]
+fn a_press_while_the_window_is_not_visible_never_leaves_the_microphone_on() {
+    let stt = Arc::new(FakeStt::new(Reply::Text("open notepad")));
+    let f = fixture(stt.clone());
+    // The window was hidden in the gap between showing it and opening the microphone.
+    f.visible.store(false, Ordering::SeqCst);
+
+    assert!(f.runtime.on_press().is_none());
+
+    assert!(!f.recorder.is_recording());
+    assert_eq!(f.recorder.start_count(), 1, "it did start");
+    assert_eq!(f.recorder.cancel_count(), 1, "and was cancelled");
+    assert_eq!(f.assistant.state(), AssistantState::Idle);
+    assert!(f.runtime.on_release().is_none());
+    assert!(stt.calls().is_empty());
+    assert!(f.os.calls().is_empty());
+    assert_eq!(f.wav_files(), 0);
+}
+
+#[test]
 fn hiding_the_window_when_not_recording_does_nothing() {
     let stt = Arc::new(FakeStt::new(Reply::Text("open notepad")));
     let f = fixture(stt);
@@ -596,6 +622,7 @@ fn microphone_that_cannot_open_fails_the_listen() {
         CancelToken::new(),
         dir.path().to_path_buf(),
         || {},
+        || true,
     );
 
     let result = runtime.on_press();

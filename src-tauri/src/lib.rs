@@ -3,6 +3,7 @@ pub mod commands;
 pub mod shortcut;
 mod tray;
 pub mod voice_runtime;
+pub mod window;
 
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
@@ -45,6 +46,8 @@ pub fn run() {
             let args: Vec<String> = std::env::args().collect();
             if autostart::started_hidden(&args) {
                 if let Some(window) = app.get_webview_window("main") {
+                    // Not window::hide_main: the voice runtime does not exist yet and
+                    // nothing is recording.
                     let _ = window.hide();
                 }
             }
@@ -73,6 +76,7 @@ pub fn run() {
             let assistant = Arc::new(assistant);
 
             let show_handle = app.handle().clone();
+            let seen_handle = app.handle().clone();
             let runtime = Arc::new(VoiceRuntime::new(
                 Arc::clone(&assistant),
                 Arc::new(CpalRecorder::new()),
@@ -84,6 +88,7 @@ pub fn run() {
                 CancelToken::new(),
                 std::env::temp_dir(),
                 move || show_window(&show_handle),
+                move || window::is_seen(&seen_handle),
             ));
             let (keys, key_events) = mpsc::channel();
             spawn_voice_thread(app.handle().clone(), Arc::clone(&runtime), key_events)?;
@@ -107,13 +112,16 @@ pub fn run() {
         })
         // Closing the window hides it to the tray; "Quit" in the tray menu exits.
         .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                // A hidden window must never leave the microphone on.
-                if let Some(runtime) = window.app_handle().try_state::<Arc<VoiceRuntime>>() {
-                    runtime.on_window_hidden();
+            match event {
+                WindowEvent::CloseRequested { api, .. } => {
+                    api.prevent_close();
+                    window::hide_main(window.app_handle());
                 }
-                let _ = window.hide();
+                // Minimizing (the button, Win+D) hides the window just as well.
+                WindowEvent::Resized(_) if window.is_minimized().unwrap_or(false) => {
+                    window::stop_mic(window.app_handle());
+                }
+                _ => {}
             }
         })
         .build(tauri::generate_context!())

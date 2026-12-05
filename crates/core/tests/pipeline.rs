@@ -983,3 +983,33 @@ fn whisper_style_phrases_run_after_the_transcript_is_cleaned() {
         assert!(calls[0].starts_with(call), "{heard}: {calls:?}");
     }
 }
+
+#[test]
+fn typed_submit_while_listening_is_rejected_and_state_stays_listening() {
+    let os = MockOs::default();
+    let tts = Arc::new(FakeTts::new());
+    let f = voice_fixture(os.clone(), &tts);
+    f.assistant.start_listening().unwrap();
+    clear(&f.events);
+
+    let result = f.assistant.submit("open notepad");
+
+    assert!(
+        matches!(&result, ActionResult::Failed { reason } if reason.contains("busy")),
+        "{result:?}"
+    );
+    assert!(os.calls.lock().unwrap().is_empty());
+    assert_eq!(f.assistant.state(), AssistantState::Listening);
+    assert!(
+        f.events.lock().unwrap().is_empty(),
+        "no state change announced"
+    );
+    let lines = audit_lines(&f.audit_path);
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0]["input"], "open notepad");
+    assert_eq!(lines[0]["outcome"]["type"], "Failed");
+
+    // The voice command that owns the listen still runs.
+    let spoken = f.assistant.submit_voice("open notepad");
+    assert!(matches!(spoken, ActionResult::Ok { .. }), "{spoken:?}");
+}

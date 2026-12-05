@@ -314,6 +314,14 @@ impl Assistant {
     /// Start a command and return the generation that owns it.
     fn begin(&self) -> Result<(Change, u64), TransitionError> {
         let mut inner = self.lock();
+        // A typed command never runs over an open microphone: the listen belongs to the
+        // voice command (or its cancel). Voice commands use `begin_from_listening`.
+        if inner.machine.state() == AssistantState::Listening {
+            return Err(TransitionError {
+                state: AssistantState::Listening,
+                input: StateInput::BeginProcessing,
+            });
+        }
         let change = step(&mut inner.machine, StateInput::BeginProcessing)?;
         Ok((change, inner.generation))
     }

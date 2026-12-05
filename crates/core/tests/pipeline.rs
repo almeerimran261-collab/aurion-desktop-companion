@@ -665,6 +665,32 @@ fn start_listening_while_speaking_stops_speech_and_listens() {
 }
 
 #[test]
+fn start_listening_while_speaking_a_failure_keeps_the_new_listen() {
+    // The interrupted command failed. Listening -> Error is a legal transition, so only the
+    // generation bump on the press stops it from ending the new listen with a stray failure.
+    let tts = Arc::new(FakeTts::gated());
+    let f = voice_fixture(MockOs::default(), &tts);
+    f.assistant.start_listening().unwrap();
+    let speaking = {
+        let a = Arc::clone(&f.assistant);
+        std::thread::spawn(move || a.submit_voice("open definitely-not-an-app"))
+    };
+    wait_until("speech to start", || tts.spoken().len() == 1);
+    assert_eq!(f.assistant.state(), AssistantState::Speaking);
+
+    assert_eq!(f.assistant.start_listening(), Ok(()));
+
+    let result = speaking.join().unwrap();
+    assert!(matches!(result, ActionResult::Failed { .. }), "{result:?}");
+    assert_eq!(
+        f.assistant.state(),
+        AssistantState::Listening,
+        "the interrupted failing command must not end the new listen"
+    );
+    assert_eq!(finished_count(&f.events), 0);
+}
+
+#[test]
 fn submit_voice_runs_the_command_and_speaks_the_reply() {
     let os = MockOs::default();
     let tts = Arc::new(FakeTts::new());
@@ -856,7 +882,12 @@ fn submit_voice_after_cancel_runs_nothing() {
 
     let result = f.assistant.submit_voice("open notepad");
 
-    assert!(matches!(result, ActionResult::Failed { .. }), "{result:?}");
+    assert_eq!(
+        result,
+        ActionResult::Failed {
+            reason: "I'm not listening. Hold the talk key and try again.".into()
+        }
+    );
     assert!(os.calls.lock().unwrap().is_empty());
     assert!(tts.spoken().is_empty());
     assert_eq!(f.assistant.state(), AssistantState::Idle);

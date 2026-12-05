@@ -21,7 +21,7 @@ use crate::state::{StateInput, StateMachine, TransitionError};
 
 const AUDIT_INPUT_MAX_CHARS: usize = 1000;
 const BUSY_MESSAGE: &str = "I'm busy with another command. Try again in a moment.";
-const LISTENING_CANCELLED_MESSAGE: &str = "Listening was cancelled, so I didn't run that command.";
+const NOT_LISTENING_MESSAGE: &str = "I'm not listening. Hold the talk key and try again.";
 const NOT_UNDERSTOOD_MESSAGE: &str = "I didn't understand that. Try \"open notepad\", \"open folder D:\\work\" or \"go to github.com\".";
 
 pub type EventSink = Box<dyn Fn(AssistantEvent) + Send + Sync>;
@@ -144,7 +144,7 @@ impl Assistant {
 
     /// Run a recognised voice command. Same pipeline and audit as `submit` (the audit input
     /// is exactly the transcript), but it only runs from `Listening`: if listening was
-    /// cancelled meanwhile nothing is run. When spoken replies are on, the reply is read
+    /// cancelled or ended meanwhile nothing is run. When spoken replies are on, the reply is read
     /// aloud before the command finishes.
     pub fn submit_voice(&self, text: &str) -> ActionResult {
         match self.begin_from_listening() {
@@ -152,7 +152,7 @@ impl Assistant {
             Err(AssistantState::Processing | AssistantState::Speaking) => {
                 self.reject(text, BUSY_MESSAGE)
             }
-            Err(_) => self.reject(text, LISTENING_CANCELLED_MESSAGE),
+            Err(_) => self.reject(text, NOT_LISTENING_MESSAGE),
         }
     }
 

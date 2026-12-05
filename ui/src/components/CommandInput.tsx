@@ -18,7 +18,8 @@ export function CommandInput({ state, onSubmit, focusSignal }: Props) {
       inputRef.current?.select();
     }
   }, [focusSignal]);
-  const busy = state.type === "Processing";
+  // A typed command can not run over an open microphone.
+  const busy = state.type === "Processing" || state.type === "Listening";
 
   function handleSubmit(event: FormEvent) {
     event.preventDefault();

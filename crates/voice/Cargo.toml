@@ -1,0 +1,17 @@
+[package]
+name = "voice"
+description = "Speech input and output: recording, whisper.cpp recognizer and text to speech"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "fake-whisper"
+path = "src/bin/fake_whisper.rs"
+
+[dependencies]
+thiserror = "2"
+hound = "3"
+
+[dev-dependencies]
+tempfile = "3"

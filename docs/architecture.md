@@ -13,8 +13,45 @@ Rust is the source of truth. `cargo test -p contracts` regenerates the TypeScrip
 | `Action` | A validated operation safe to execute (`LaunchApp`, `OpenPath`, `OpenUrl`); only the safety layer creates one |
 | `ActionResult` | The honest outcome: `Ok { message }` or `Failed { reason }` |
 | `AssistantEvent` | Events sent to the UI: `StateChanged`, `CommandReceived`, `Finished` |
-| `UserSettings`, `AppEntry`, `SiteEntry`, `SettingsSnapshot` | User configuration (shortcut, extra apps and sites) and the settings in force plus any startup warning |
+| `UserSettings`, `AppEntry`, `SiteEntry`, `SettingsSnapshot` | User configuration (summon and push-to-talk shortcuts, spoken replies, start with Windows, extra apps and sites) and the settings in force plus any startup warning |
+
+## Crates
+
+| Crate | Job |
+|---|---|
+| `contracts` | Shared types (above) |
+| `router` | Text to `Intent`, deterministic |
+| `safety` | `Intent` to `Action` validation, allowlists, audit log |
+| `settings` | Load, validate and save user settings |
+| `actions` | Runs an `Action` through an OS adapter |
+| `core` | State machine and the command pipeline (typed and voice) |
+| `voice` | Speech in and out: `Recorder` (microphone to samples), `SttEngine` (the `whisper-cli` sidecar), `TtsEngine` (text to speech), `CancelToken`. Each is a trait with a fake for tests. |
 
 ## Flow
 
 `text → router::parse → Intent → safety::validate → Action → actions::execute → ActionResult`, with every step reported through `AssistantEvent`s and recorded in the audit log.
+
+## Voice flow
+
+Voice text is untrusted input, exactly like typed text: it goes through the same router and safety layer.
+
+```
+push-to-talk key pressed
+  -> window shown, state Listening, mic indicator on
+  -> Recorder records (stops on key release, on cancel, or at the 30 s cap;
+     a watchdog releases the key by itself after 31 s)
+key released
+  -> samples written to a temp WAV (the only copy of the audio)
+  -> SttEngine runs whisper-cli (fixed arguments, fixed model path, offline)
+  -> temp WAV deleted (also on error and cancel)
+  -> transcript
+  -> state Processing: router::parse -> safety::validate -> actions::execute
+  -> audit log (the transcript text only)
+  -> reply; if spoken replies are on: state Speaking -> TtsEngine speaks
+  -> Idle (or Error)
+
+cancel (Esc or the word "cancel")
+  -> stops Recorder, SttEngine and TtsEngine, deletes any temp WAV, state Idle
+```
+
+State machine additions in Milestone 3: `Idle -> Listening` (key pressed), `Listening -> Processing` (transcript ready), `Listening -> Error` (no microphone, nothing heard, voice not set up), `Processing -> Speaking` (reply ready, voice commands only), `Speaking -> Idle or Error`; `Cancel` works from every state. Pressing the key while Processing is refused as busy; pressing it while Speaking stops the speech and starts listening.

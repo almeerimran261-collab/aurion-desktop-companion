@@ -36,7 +36,7 @@ After a real run, a person confirms it worked:
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\fetch-whisper.ps1 -VerifyOnly
 ```
 
-It should print `OK` for the model and `whisper-cli.exe`, then a line saying the model is verified and `whisper-cli.exe` is present (the exe and DLLs are not hash-checked) You can also compare by hand:
+It should print `OK` for the model and `whisper-cli.exe`, then a line saying the model is verified and `whisper-cli.exe` is present (the exe and DLLs are not hash-checked). You can also compare by hand:
 
 ```
 Get-FileHash "$env:APPDATA\dev.aurion.desktop\voice\ggml-base.en.bin" -Algorithm SHA256
@@ -46,7 +46,7 @@ The result must equal the `Sha256` for `base.en` at the top of `fetch-whisper.ps
 
 ### Updating to a newer version
 
-Edit the one marked block at the top of `fetch-whisper.ps1` (URL, size, SHA-256). Nothing else needs to change. Values are not accepted from parameters or environment variables, on purpose.
+Edit the one marked block at the top of `fetch-whisper.ps1` (URL, size, SHA-256). Nothing else needs to change. The URLs, sizes and hashes can never come from parameters or environment variables, on purpose. (The only environment variable the script reads is `AURION_VOICE_DIR`, which just chooses the folder to install into.)
 
 ### Self-test
 

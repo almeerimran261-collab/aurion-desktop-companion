@@ -212,7 +212,7 @@ pub fn save(path: &Path, s: &UserSettings) -> Result<(), SettingsError> {
 }
 
 fn validate_shortcut(shortcut: &str) -> Result<(), SettingsError> {
-    let hint = "Use a modifier and one key, for example Ctrl+Alt+Space.";
+    let hint = "Use a modifier and one key, for example Ctrl+Alt+A.";
     let parts: Vec<&str> = shortcut.split('+').map(str::trim).collect();
     if parts.iter().any(|p| p.is_empty()) {
         return invalid(format!("That shortcut is not valid. {hint}"));

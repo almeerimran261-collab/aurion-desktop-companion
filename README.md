@@ -3,7 +3,7 @@
 A Windows desktop assistant built with **Tauri 2 + Rust** and a **React/TypeScript** UI.
 Type a command such as `open github`, `open notepad` or `open folder D:\work`, and AURION opens it, showing its state (Idle, Listening, Processing, Speaking, Error) and always reporting exactly what happened.
 
-**Status:** Milestone 2 (global shortcut and settings). Typed commands only; voice, LLM chat and the VS Code explainer come in later milestones. See the [design](docs/superpowers/specs/2026-12-02-aurion-design.md) and [architecture](docs/architecture.md).
+**Status:** Milestone 3 (voice). Typed or spoken commands; LLM chat and the VS Code explainer come in later milestones. See the [design](docs/superpowers/specs/2026-12-02-aurion-design.md) and [architecture](docs/architecture.md).
 
 ## What works today
 
@@ -14,8 +14,34 @@ Type a command such as `open github`, `open notepad` or `open folder D:\work`, a
 | `open folder D:\work`, `open the D:\work folder` | Opens the folder in Explorer |
 | `open file D:\notes.txt` | Opens the file, but only documents, pictures, audio and video (e.g. `.txt`, `.pdf`, `.docx`, `.png`, `.mp3`). Anything else, including programs and scripts, is refused. |
 | `cancel`, `stop`, `never mind` | Returns to Idle |
-| `Ctrl+Alt+Space` (anywhere) | Shows AURION with the command box focused; press again to hide. Change it in Settings. |
-| `Esc` | Cancels a running command; hides the window when idle |
+| `Ctrl+Alt+A` (anywhere) | Shows AURION with the command box focused; press again to hide. Change it in Settings. |
+| Hold `Ctrl+Alt+V`, speak, release | Voice command (see below). Change the key in Settings. |
+| `Esc` | Cancels a running command, recording or spoken reply; hides the window when idle |
+
+## Voice
+
+1. One-time setup: run `tools\fetch-whisper.ps1` (see [tools/README.md](tools/README.md)). It downloads about 160 MB once and checks it. After that, voice works offline.
+2. Hold the push-to-talk key (default `Ctrl+Alt+V`), say a command such as "open notepad", and release. The window shows while you speak.
+3. A banner reads "Microphone is on. Release the key to send." It is visible only while recording. Recording stops when you release the key, or after 30 seconds.
+4. AURION runs your words through the same router and safety checks as typed text, then speaks the result. Only voice commands are answered aloud; typed commands stay silent. Turn spoken replies off in **Settings**.
+5. `Esc` (or saying "cancel") stops recording, recognition and speech.
+
+**Settings** also has a "Start AURION when I sign in to Windows" option; AURION then starts hidden in the tray.
+
+### Privacy
+
+- The microphone is used only while you hold the push-to-talk key and the window is visible. It is never on in the background.
+- Audio is never kept. The recording goes to a temporary file that is deleted when recognition finishes, fails or is cancelled.
+- The audit log records only the recognised text, never audio.
+- Nothing leaves your computer: no audio and no text is sent anywhere. Recognition is done by whisper.cpp, a separate offline program.
+
+### Voice troubleshooting
+
+- **"No microphone" error:** plug in or enable a microphone and try again.
+- **Microphone blocked by Windows:** open Settings > Privacy & security > Microphone, turn on microphone access and allow desktop apps to use it.
+- **"Voice isn't set up":** run `tools\fetch-whisper.ps1` (see [tools/README.md](tools/README.md)).
+- **Push-to-talk key already in use by another program:** AURION says so on save or at start-up. The summon key still works. Choose another push-to-talk key in Settings.
+- **"I didn't hear anything":** nothing was recorded or understood. Hold the key a little longer, speak closer to the microphone, and check the right microphone is the Windows default.
 
 ### Adding your own apps and sites
 
@@ -82,6 +108,20 @@ The installer appears in `target/release/bundle/nsis/`.
 
 Not yet run: a person must run the build and smoke test and record the installer name, size and any problems here.
 
+## Acceptance checklist (a person runs this)
+
+Record each result next to the box. Not yet run.
+
+- [ ] Run the setup script (`tools\fetch-whisper.ps1`).
+- [ ] Hold the push-to-talk key and say "open notepad": Notepad opens and you hear the reply.
+- [ ] Say "open github": the site opens.
+- [ ] Stay silent: the message is "I didn't hear anything".
+- [ ] Say "open banana": you hear a spoken refusal.
+- [ ] Press cancel while it speaks: the speech stops.
+- [ ] The microphone indicator appears on press and disappears on release.
+- [ ] Deny microphone access in Windows privacy settings: AURION shows a clear error.
+- [ ] Note how long recognition takes; if it feels slow, try the `small.en` model.
+
 ## Project layout
 
 ```
@@ -90,7 +130,9 @@ crates/router      text -> Intent (deterministic)
 crates/safety      Intent -> Action validation, allowlists, audit log
 crates/settings    load, validate and save user settings; merge into the allowlist
 crates/actions     executes Actions through an OS adapter
+crates/voice       recording, offline speech recognition (whisper.cpp) and text to speech
 crates/core        state machine and the command pipeline
+tools              fetch-whisper.ps1, the one-time voice setup script
 src-tauri          Tauri shell: window, tray, commands
 ui                 React panel
 ```

@@ -82,6 +82,18 @@ describe("App keyboard", () => {
     ).toBeInTheDocument();
   });
 
+  it("app_shows_the_mic_indicator_when_the_backend_reports_listening", async () => {
+    render(<App />);
+    await waitFor(() => expect(api.listener).not.toBeNull());
+    expect(screen.queryByText("Microphone is on. Release the key to send.")).toBeNull();
+
+    act(() => api.listener?.({ type: "StateChanged", state: { type: "Listening" } }));
+    expect(screen.getByText("Microphone is on. Release the key to send.")).toBeInTheDocument();
+
+    act(() => api.listener?.({ type: "StateChanged", state: { type: "Idle" } }));
+    expect(screen.queryByText("Microphone is on. Release the key to send.")).toBeNull();
+  });
+
   it("shows no warning banner when everything loaded fine", async () => {
     render(<App />);
     await waitFor(() => expect(api.getSettings).toHaveBeenCalled());

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { CancelButton } from "./components/CancelButton";
 import { CommandInput } from "./components/CommandInput";
+import { MicIndicator } from "./components/MicIndicator";
 import { ResultView } from "./components/ResultView";
 import { SettingsView } from "./components/SettingsView";
 import { StateBadge } from "./components/StateBadge";
@@ -52,6 +53,7 @@ export function App() {
           Settings
         </button>
       </header>
+      <MicIndicator state={state} />
       {startupWarning && (
         <p role="status" className="result result-failed">
           {startupWarning}

@@ -32,6 +32,35 @@ export function SettingsView({ onClose }: Props) {
         autoComplete="off"
       />
 
+      <p className="hint">
+        Summon key (default Ctrl+Alt+A) shows AURION. Push-to-talk (default Ctrl+Alt+V) records only while held.
+      </p>
+
+      <label htmlFor="push-to-talk">Push-to-talk key</label>
+      <input
+        id="push-to-talk"
+        value={settings.push_to_talk}
+        onChange={(e) => edit({ push_to_talk: e.target.value })}
+        autoComplete="off"
+      />
+
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={settings.speak_replies}
+          onChange={(e) => edit({ speak_replies: e.target.checked })}
+        />
+        Speak replies aloud
+      </label>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={settings.start_with_windows}
+          onChange={(e) => edit({ start_with_windows: e.target.checked })}
+        />
+        Start AURION when I sign in to Windows
+      </label>
+
       <h3>Apps</h3>
       <p className="hint">Give a name and the full path to the .exe, e.g. C:\Tools\app.exe</p>
       {settings.apps.map((app, i) => (

@@ -32,7 +32,7 @@ Type a command such as `open github`, `open notepad` or `open folder D:\work`, a
 ### Privacy
 
 - The microphone is on only while you hold the push-to-talk key and the window is shown, for at most 30 seconds (a safety timer stops it at 31 seconds even if a key release is lost). Cancelling (Esc), closing or minimizing the window, or clicking the tray icon turns it off at once, and so does the summon key when it hides the window. It is never on in the background.
-- Audio is never kept. The recording goes to a temporary file that is deleted when recognition finishes, fails or is cancelled. Any leftover from a crash or forced quit is deleted the next time AURION starts.
+- Audio is never kept. The recording goes to a temporary file that is deleted when recognition finishes, fails or is cancelled. Any leftover from a crash or forced quit is deleted the next time AURION starts, once it is more than 2 minutes old.
 - Speech recognition can occasionally mishear or invent short phrases on noise. Anything it hears still goes through the same safety checks and is recorded in the audit log.
 - The audit log records only the recognised text, never audio.
 - Nothing leaves your computer: no audio and no text is sent anywhere. Recognition is done by whisper.cpp, a separate offline program.

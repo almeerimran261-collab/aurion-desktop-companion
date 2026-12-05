@@ -132,7 +132,28 @@ impl VoiceRuntime {
     /// press can never land between the microphone closing and the assistant going Idle.
     pub fn on_cancel(&self) {
         let shared = &self.shared;
-        let mut session = shared.lock();
+        let session = shared.lock();
+        shared.cancel_locked(session);
+    }
+
+    /// The main window is being hidden (Esc, close, summon key, tray). The microphone must
+    /// never stay on behind a hidden window, so a recording in progress is cancelled exactly
+    /// like `on_cancel`. Recognition and speech do not use the microphone and carry on.
+    /// Returns true when it cancelled a recording.
+    pub fn on_window_hidden(&self) -> bool {
+        let shared = &self.shared;
+        let session = shared.lock();
+        if !session.recording {
+            return false;
+        }
+        shared.cancel_locked(session);
+        true
+    }
+}
+
+impl Shared {
+    fn cancel_locked(&self, mut session: MutexGuard<'_, Session>) {
+        let shared = self;
         session.generation += 1;
         session.recording = false;
         shared.recorder.cancel();
@@ -144,9 +165,7 @@ impl VoiceRuntime {
         // Does not wait for speech to end: it only signals the speaker to stop.
         shared.assistant.cancel();
     }
-}
 
-impl Shared {
     fn on_press(this: &Arc<Self>) -> Option<ActionResult> {
         (this.show)();
         // The session lock is held across start_listening and recorder.start so a cancel

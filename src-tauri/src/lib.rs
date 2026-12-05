@@ -109,6 +109,10 @@ pub fn run() {
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
+                // A hidden window must never leave the microphone on.
+                if let Some(runtime) = window.app_handle().try_state::<Arc<VoiceRuntime>>() {
+                    runtime.on_window_hidden();
+                }
                 let _ = window.hide();
             }
         })

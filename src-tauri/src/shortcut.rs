@@ -1,10 +1,12 @@
 //! The global shortcuts: one summons AURION from anywhere, the other is push-to-talk.
 
 use std::sync::mpsc::Sender;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+
+use crate::voice_runtime::VoiceRuntime;
 
 /// Sent to the UI so it can focus the command box. Must match `FOCUS_EVENT` in `ui/src/tauriApi.ts`.
 pub const FOCUS_EVENT: &str = "aurion://focus-input";
@@ -238,6 +240,10 @@ fn summon_or_hide(app: &AppHandle) {
     };
     let in_front = window.is_visible().unwrap_or(false) && window.is_focused().unwrap_or(false);
     if in_front {
+        // A hidden window must never leave the microphone on.
+        if let Some(runtime) = app.try_state::<Arc<VoiceRuntime>>() {
+            runtime.on_window_hidden();
+        }
         let _ = window.hide();
         return;
     }

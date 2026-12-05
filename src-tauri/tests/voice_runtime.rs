@@ -459,6 +459,54 @@ fn cancel_while_recording_discards_audio_and_stops_the_recorder() {
 }
 
 #[test]
+fn hiding_the_window_while_recording_turns_the_microphone_off() {
+    let stt = Arc::new(FakeStt::new(Reply::Text("open notepad")));
+    let f = fixture(stt.clone());
+
+    assert!(f.runtime.on_press().is_none());
+    assert!(f.runtime.on_window_hidden(), "it cancelled the recording");
+
+    assert!(!f.recorder.is_recording());
+    assert_eq!(f.recorder.cancel_count(), 1);
+    assert_eq!(f.assistant.state(), AssistantState::Idle);
+    assert!(f.runtime.on_release().is_none());
+    assert!(stt.calls().is_empty());
+    assert!(f.os.calls().is_empty());
+    assert_eq!(f.wav_files(), 0);
+}
+
+#[test]
+fn hiding_the_window_when_not_recording_does_nothing() {
+    let stt = Arc::new(FakeStt::new(Reply::Text("open notepad")));
+    let f = fixture(stt);
+
+    assert!(!f.runtime.on_window_hidden());
+
+    assert_eq!(f.recorder.cancel_count(), 0);
+    assert!(f.events().is_empty());
+    assert_eq!(f.assistant.state(), AssistantState::Idle);
+}
+
+#[test]
+fn hiding_the_window_during_recognition_does_not_cancel_it() {
+    let stt = Arc::new(FakeStt::new(Reply::Gated("open notepad")));
+    let entered = stt.entered();
+    let f = fixture(stt.clone());
+
+    assert!(f.runtime.on_press().is_none());
+    let worker = f.runtime.on_release().unwrap();
+    entered.recv_timeout(WAIT).unwrap();
+
+    // The microphone is already off, so hiding has nothing to stop.
+    assert!(!f.runtime.on_window_hidden());
+    stt.open_gate();
+    worker.join().unwrap();
+
+    assert_eq!(f.os.calls().len(), 1, "the command still ran");
+    assert_eq!(f.recorder.cancel_count(), 0);
+}
+
+#[test]
 fn cancel_while_transcribing_stops_the_recognizer_and_runs_nothing() {
     let stt = Arc::new(FakeStt::new(Reply::BlockUntilCancelled));
     let entered = stt.entered();

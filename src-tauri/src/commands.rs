@@ -104,7 +104,9 @@ pub fn save_settings(
 
 /// Hide the window to the tray (used by Escape when nothing is running).
 #[tauri::command]
-pub fn hide_window(window: WebviewWindow) {
+pub fn hide_window(window: WebviewWindow, voice: State<'_, Arc<VoiceRuntime>>) {
+    // A hidden window must never leave the microphone on.
+    voice.on_window_hidden();
     let _ = window.hide();
 }
 

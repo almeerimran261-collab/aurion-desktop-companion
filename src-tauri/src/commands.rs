@@ -35,9 +35,9 @@ pub async fn submit_command(
 /// Stop whatever the assistant is doing and return to Idle: closes the microphone, throws the
 /// audio away, stops the recognizer and stops speech.
 #[tauri::command]
-pub fn cancel(assistant: State<'_, Arc<Assistant>>, voice: State<'_, Arc<VoiceRuntime>>) {
+pub fn cancel(voice: State<'_, Arc<VoiceRuntime>>) {
+    // One step: the runtime cancels the assistant too, under its own lock.
     voice.on_cancel();
-    assistant.cancel();
 }
 
 /// The settings in force, and a warning to show if the file had to be set aside.

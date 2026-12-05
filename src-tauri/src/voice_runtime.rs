@@ -37,7 +37,6 @@ struct Shared {
     assistant: Arc<Assistant>,
     recorder: Arc<dyn Recorder>,
     stt: Arc<dyn SttEngine>,
-    cancel: CancelToken,
     temp_dir: PathBuf,
     show: ShowWindow,
     auto_release_after: Duration,
@@ -47,7 +46,6 @@ struct Shared {
     wav_counter: AtomicU64,
 }
 
-#[derive(Default)]
 struct Session {
     /// Bumped on every new press and every cancel. Work started under an older value is
     /// stale and must not reach the assistant.
@@ -56,6 +54,9 @@ struct Session {
     recording: bool,
     /// The WAV of the transcription in flight, so a cancel can delete it.
     wav: Option<PathBuf>,
+    /// The cancel token of the transcription in flight. Each transcription gets a fresh one,
+    /// so a token a recognizer was told to stop with is never un-cancelled.
+    token: CancelToken,
 }
 
 impl VoiceRuntime {
@@ -94,11 +95,15 @@ impl VoiceRuntime {
                 assistant,
                 recorder,
                 stt,
-                cancel,
                 temp_dir,
                 show: Box::new(show),
                 auto_release_after,
-                session: Mutex::new(Session::default()),
+                session: Mutex::new(Session {
+                    generation: 0,
+                    recording: false,
+                    wav: None,
+                    token: cancel,
+                }),
                 changed: Condvar::new(),
                 wav_counter: AtomicU64::new(0),
             }),
@@ -107,8 +112,10 @@ impl VoiceRuntime {
 
     /// The push-to-talk key went down. Shows the window and opens the microphone.
     ///
-    /// Returns `Some(Failed)` when listening could not start (busy, no microphone); the
-    /// caller shows it. A repeated press while recording (key auto-repeat) does nothing.
+    /// Returns `Some(Failed)` when the assistant refused to listen (busy): nothing was
+    /// announced, so the caller shows it. A microphone that cannot open is announced by the
+    /// assistant itself and gives `None`. A repeated press while recording (key auto-repeat)
+    /// does nothing.
     pub fn on_press(&self) -> Option<ActionResult> {
         Shared::on_press(&self.shared)
     }
@@ -116,23 +123,26 @@ impl VoiceRuntime {
     /// The push-to-talk key came up. Closes the microphone and starts transcribing on a
     /// worker thread, whose handle is returned. `None` when nothing was being recorded.
     pub fn on_release(&self) -> Option<JoinHandle<()>> {
-        Shared::on_release(&self.shared)
+        Shared::release(&self.shared, None)
     }
 
-    /// Stop listening: close the microphone, throw the audio away, stop the recognizer and
-    /// delete any temporary WAV. Whatever was in flight is dropped. Does not change the
-    /// assistant's state; the caller also calls `Assistant::cancel`.
+    /// Cancel everything: close the microphone, throw the audio away, stop the recognizer,
+    /// delete any temporary WAV and call `Assistant::cancel` (which also stops speech).
+    /// Whatever was in flight is dropped. All of it happens under the session lock, so a
+    /// press can never land between the microphone closing and the assistant going Idle.
     pub fn on_cancel(&self) {
         let shared = &self.shared;
         let mut session = shared.lock();
         session.generation += 1;
         session.recording = false;
         shared.recorder.cancel();
-        shared.cancel.cancel();
+        session.token.cancel();
         if let Some(wav) = session.wav.take() {
             remove_wav(&wav);
         }
         shared.changed.notify_all();
+        // Does not wait for speech to end: it only signals the speaker to stop.
+        shared.assistant.cancel();
     }
 }
 
@@ -151,7 +161,7 @@ impl Shared {
         session.generation += 1;
         let generation = session.generation;
         // A newer press supersedes any transcription still running.
-        this.cancel.cancel();
+        session.token.cancel();
         if let Some(wav) = session.wav.take() {
             remove_wav(&wav);
         }
@@ -160,7 +170,9 @@ impl Shared {
         if let Err(err) = this.recorder.start() {
             // Clear any half-open session so the next start begins clean.
             this.recorder.cancel();
-            return Some(this.assistant.fail_listening(&err.to_string()));
+            // fail_listening announces the failure itself.
+            this.assistant.fail_listening(&err.to_string());
+            return None;
         }
         session.recording = true;
         drop(session);
@@ -189,14 +201,18 @@ impl Shared {
                 .0;
         }
         drop(session);
-        if let Some(worker) = Shared::on_release(&self) {
+        // Only releases if this is still the same session: a cancel and a new press may have
+        // happened since the lock was dropped.
+        if let Some(worker) = Shared::release(&self, Some(generation)) {
             let _ = worker.join();
         }
     }
 
-    fn on_release(this: &Arc<Self>) -> Option<JoinHandle<()>> {
+    /// End the recording and start transcribing. With `Some(generation)`, only if that is
+    /// still the current session (the watchdog); the key release passes `None`.
+    fn release(this: &Arc<Self>, expected: Option<u64>) -> Option<JoinHandle<()>> {
         let mut session = this.lock();
-        if !session.recording {
+        if !session.recording || expected.is_some_and(|g| g != session.generation) {
             return None;
         }
         session.recording = false;
@@ -212,16 +228,17 @@ impl Shared {
         let generation = session.generation;
         let wav = this.next_wav_path();
         session.wav = Some(wav.clone());
-        this.cancel.reset();
+        let token = CancelToken::new();
+        session.token = token.clone();
         drop(session);
 
         let worker = Arc::clone(this);
         Some(std::thread::spawn(move || {
-            worker.transcribe(generation, wav, recording)
+            worker.transcribe(generation, wav, recording, token)
         }))
     }
 
-    fn transcribe(&self, generation: u64, wav: PathBuf, recording: Recording) {
+    fn transcribe(&self, generation: u64, wav: PathBuf, recording: Recording, token: CancelToken) {
         let outcome = {
             // Deleted when this block ends, whatever happens inside it (panics included).
             let _temp = TempWav(&wav);
@@ -233,7 +250,7 @@ impl Shared {
             } else if !self.is_current(generation) {
                 return;
             } else {
-                catch_unwind(AssertUnwindSafe(|| self.stt.transcribe(&wav, &self.cancel)))
+                catch_unwind(AssertUnwindSafe(|| self.stt.transcribe(&wav, &token)))
                     .unwrap_or_else(|_| Err(VoiceError::Transcription(RECOGNIZER_CRASHED.into())))
             }
         };
@@ -306,5 +323,72 @@ fn remove_wav(path: &Path) {
         Ok(()) => {}
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
         Err(err) => eprintln!("aurion: could not delete a temporary recording: {err}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use safety::{AuditLog, SafetyConfig};
+    use voice::testing::FakeRecorder;
+
+    struct NoOs;
+    impl actions::OsAdapter for NoOs {
+        fn launch(&self, _: &Path) -> std::io::Result<()> {
+            Ok(())
+        }
+        fn open_path(&self, _: &Path) -> std::io::Result<()> {
+            Ok(())
+        }
+        fn open_url(&self, _: &str) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    struct SilentStt;
+    impl SttEngine for SilentStt {
+        fn transcribe(&self, _: &Path, _: &CancelToken) -> Result<String, VoiceError> {
+            Ok(String::new())
+        }
+    }
+
+    #[test]
+    fn an_old_watchdog_leaves_a_later_recording_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let assistant = Arc::new(Assistant::new(
+            SafetyConfig::default_windows(),
+            Box::new(NoOs),
+            AuditLog::new(dir.path().join("audit.jsonl")),
+            Box::new(|_| {}),
+        ));
+        let recorder = Arc::new(FakeRecorder::new(Recording {
+            samples: vec![0.1; 160],
+            sample_rate: 16_000,
+            channels: 1,
+        }));
+        // A long delay, so the real watchdogs never fire during the test.
+        let runtime = VoiceRuntime::with_auto_release(
+            assistant,
+            recorder.clone(),
+            Arc::new(SilentStt),
+            CancelToken::new(),
+            dir.path().to_path_buf(),
+            || {},
+            Duration::from_secs(600),
+        );
+
+        assert!(runtime.on_press().is_none());
+        let first = runtime.shared.lock().generation;
+        runtime.on_cancel();
+        assert!(runtime.on_press().is_none());
+
+        // What the first session's watchdog does if it wakes after the new press.
+        assert!(Shared::release(&runtime.shared, Some(first)).is_none());
+        assert!(recorder.is_recording(), "the later recording keeps going");
+
+        let current = runtime.shared.lock().generation;
+        let worker = Shared::release(&runtime.shared, Some(current)).expect("own session");
+        worker.join().unwrap();
+        assert!(!recorder.is_recording());
     }
 }

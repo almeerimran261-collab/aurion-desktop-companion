@@ -81,12 +81,19 @@ enum Reply {
     BlockUntilCancelled,
     /// Waits until `open_gate`, ignoring the token, then returns the text.
     Gated(&'static str),
+    /// Waits until `open_gate`, then looks at its token (like WhisperCli's next poll):
+    /// `Cancelled` if it is set, otherwise the text.
+    GatedThenChecksToken(&'static str),
+    /// The recognizer panics.
+    Panic,
 }
 
 struct FakeStt {
     reply: Reply,
     /// (wav path, whether the file existed when the recognizer got it)
     calls: Mutex<Vec<(PathBuf, bool)>>,
+    /// For `GatedThenChecksToken`: whether each call found its token cancelled.
+    saw_cancelled: Mutex<Vec<bool>>,
     entered: Mutex<Option<Sender<()>>>,
     open: Mutex<bool>,
     gate: Condvar,
@@ -97,6 +104,7 @@ impl FakeStt {
         Self {
             reply,
             calls: Mutex::new(Vec::new()),
+            saw_cancelled: Mutex::new(Vec::new()),
             entered: Mutex::new(None),
             open: Mutex::new(false),
             gate: Condvar::new(),
@@ -111,6 +119,15 @@ impl FakeStt {
     fn open_gate(&self) {
         *self.open.lock().unwrap() = true;
         self.gate.notify_all();
+    }
+    fn saw_cancelled(&self) -> Vec<bool> {
+        self.saw_cancelled.lock().unwrap().clone()
+    }
+    fn wait_for_gate(&self) {
+        let mut open = self.open.lock().unwrap();
+        while !*open {
+            open = self.gate.wait(open).unwrap();
+        }
     }
     fn calls(&self) -> Vec<(PathBuf, bool)> {
         self.calls.lock().unwrap().clone()
@@ -144,12 +161,20 @@ impl SttEngine for FakeStt {
                 Err(VoiceError::Cancelled)
             }
             Reply::Gated(text) => {
-                let mut open = self.open.lock().unwrap();
-                while !*open {
-                    open = self.gate.wait(open).unwrap();
-                }
+                self.wait_for_gate();
                 Ok((*text).to_string())
             }
+            Reply::GatedThenChecksToken(text) => {
+                self.wait_for_gate();
+                let cancelled = cancel.is_cancelled();
+                self.saw_cancelled.lock().unwrap().push(cancelled);
+                if cancelled {
+                    Err(VoiceError::Cancelled)
+                } else {
+                    Ok((*text).to_string())
+                }
+            }
+            Reply::Panic => panic!("the recognizer crashed"),
         }
     }
 }
@@ -158,6 +183,7 @@ impl SttEngine for FakeStt {
 #[derive(Default)]
 struct BrokenRecorder {
     stops: AtomicUsize,
+    cancels: AtomicUsize,
 }
 
 impl Recorder for BrokenRecorder {
@@ -168,7 +194,9 @@ impl Recorder for BrokenRecorder {
         self.stops.fetch_add(1, Ordering::SeqCst);
         Err(VoiceError::Recording("nothing".into()))
     }
-    fn cancel(&self) {}
+    fn cancel(&self) {
+        self.cancels.fetch_add(1, Ordering::SeqCst);
+    }
     fn is_recording(&self) -> bool {
         false
     }
@@ -406,7 +434,6 @@ fn temp_wav_is_deleted_when_cancelled() {
     assert!(stt.wav().is_file());
 
     f.runtime.on_cancel();
-    f.assistant.cancel();
     worker.join().unwrap();
 
     assert!(!stt.wav().exists());
@@ -420,7 +447,6 @@ fn cancel_while_recording_discards_audio_and_stops_the_recorder() {
 
     assert!(f.runtime.on_press().is_none());
     f.runtime.on_cancel();
-    f.assistant.cancel();
 
     assert!(!f.recorder.is_recording());
     assert_eq!(f.recorder.cancel_count(), 1);
@@ -443,7 +469,6 @@ fn cancel_while_transcribing_stops_the_recognizer_and_runs_nothing() {
     entered.recv_timeout(WAIT).unwrap();
 
     f.runtime.on_cancel();
-    f.assistant.cancel();
     // Joining proves the recognizer returned once the token was set.
     worker.join().unwrap();
 
@@ -467,7 +492,6 @@ fn cancelled_transcription_that_returns_later_is_dropped_after_a_new_press() {
     entered.recv_timeout(WAIT).unwrap();
 
     f.runtime.on_cancel();
-    f.assistant.cancel();
     assert!(f.runtime.on_press().is_none());
     assert_eq!(f.assistant.state(), AssistantState::Listening);
     let events_before = f.events().len();
@@ -528,11 +552,24 @@ fn microphone_that_cannot_open_fails_the_listen() {
 
     let result = runtime.on_press();
 
-    assert_eq!(result, Some(failed("I can't find a microphone.")));
+    // Core already announced the failure; the caller must not announce it a second time.
+    assert_eq!(result, None);
     assert_eq!(assistant.state(), AssistantState::Error);
-    assert!(events.lock().unwrap().contains(&AssistantEvent::Finished {
-        result: failed("I can't find a microphone.")
-    }));
+    let finished: Vec<_> = events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|e| matches!(e, AssistantEvent::Finished { .. }))
+        .cloned()
+        .collect();
+    assert_eq!(
+        finished,
+        vec![AssistantEvent::Finished {
+            result: failed("I can't find a microphone.")
+        }]
+    );
+    // The half-open session is cleared so the next start begins clean.
+    assert_eq!(recorder.cancels.load(Ordering::SeqCst), 1);
     assert!(runtime.on_release().is_none());
     assert_eq!(recorder.stops.load(Ordering::SeqCst), 0);
 }
@@ -588,4 +625,64 @@ fn transcript_is_the_only_text_in_the_audit_log() {
     assert!(!audit.contains(&name), "audit mentions the WAV: {audit}");
     assert!(!audit.contains(".wav"), "audit mentions a WAV: {audit}");
     assert_eq!(audit.lines().count(), 1);
+}
+
+#[test]
+fn cancel_alone_returns_the_assistant_to_idle() {
+    // The cancel command calls only `on_cancel`: the runtime and the assistant are cancelled
+    // in one step, so a queued press cannot reopen the microphone in between.
+    let stt = Arc::new(FakeStt::new(Reply::Text("open notepad")));
+    let f = fixture(stt);
+
+    assert!(f.runtime.on_press().is_none());
+    assert_eq!(f.assistant.state(), AssistantState::Listening);
+    f.runtime.on_cancel();
+
+    assert_eq!(f.assistant.state(), AssistantState::Idle);
+    assert!(!f.recorder.is_recording());
+}
+
+#[test]
+fn a_cancelled_recognizer_stays_cancelled_after_a_quick_new_release() {
+    // Cancel, press and release all land before the old recognizer's next look at its token.
+    let stt = Arc::new(FakeStt::new(Reply::GatedThenChecksToken("open notepad")));
+    let entered = stt.entered();
+    let f = fixture(stt.clone());
+
+    assert!(f.runtime.on_press().is_none());
+    let old = f.runtime.on_release().unwrap();
+    entered.recv_timeout(WAIT).unwrap();
+    f.runtime.on_cancel();
+    assert!(f.runtime.on_press().is_none());
+    let new = f.runtime.on_release().unwrap();
+    entered.recv_timeout(WAIT).unwrap();
+
+    stt.open_gate();
+    old.join().unwrap();
+    new.join().unwrap();
+
+    let calls = stt.calls();
+    assert_eq!(calls.len(), 2);
+    let mut seen = stt.saw_cancelled();
+    seen.sort();
+    // One recognizer (the old one) was told to stop; the new one was not.
+    assert_eq!(seen, vec![false, true]);
+    assert!(!calls[0].0.exists() && !calls[1].0.exists());
+    assert_eq!(f.os.calls().len(), 1, "only the new transcript runs");
+}
+
+#[test]
+fn recognizer_panic_becomes_a_plain_failure_and_deletes_the_wav() {
+    let stt = Arc::new(FakeStt::new(Reply::Panic));
+    let f = fixture(stt.clone());
+
+    f.say();
+
+    assert_eq!(
+        f.finished(),
+        vec![failed("Speech recognition stopped unexpectedly.")]
+    );
+    assert_eq!(f.assistant.state(), AssistantState::Error);
+    assert!(!stt.wav().exists());
+    assert_eq!(f.wav_files(), 0);
 }

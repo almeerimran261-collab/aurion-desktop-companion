@@ -471,3 +471,545 @@ fn busy_rejection_is_written_to_the_audit_log() {
         .expect("busy rejection should be audited");
     assert!(busy_line.contains("Failed"), "{busy_line}");
 }
+
+// ---------------------------------------------------------------------------
+// Voice: listening and speaking
+// ---------------------------------------------------------------------------
+
+use voice::testing::FakeTts;
+use voice::{TtsEngine, VoiceError};
+
+/// Lets a test keep a handle on the `FakeTts` it gives to the assistant.
+struct SharedTts(Arc<FakeTts>);
+
+impl TtsEngine for SharedTts {
+    fn speak(&self, text: &str) -> Result<(), VoiceError> {
+        self.0.speak(text)
+    }
+    fn stop(&self) {
+        self.0.stop()
+    }
+}
+
+/// A speaker whose every utterance fails.
+struct FailingTts;
+
+impl TtsEngine for FailingTts {
+    fn speak(&self, _text: &str) -> Result<(), VoiceError> {
+        Err(VoiceError::Speech("the voice broke".into()))
+    }
+    fn stop(&self) {}
+}
+
+/// A fixture whose assistant has `speaker`. `on_event` runs after each event is recorded,
+/// with no lock held, so it may call back into the assistant.
+fn voice_fixture_with(
+    os: impl OsAdapter + Send + Sync + 'static,
+    speaker: Box<dyn TtsEngine>,
+    on_event: impl Fn(&AssistantEvent, &Arc<Assistant>) + Send + Sync + 'static,
+) -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let audit_path = dir.path().join("audit.jsonl");
+    let events: Events = Arc::default();
+    let sink = Arc::clone(&events);
+    let cell: Arc<OnceLock<Arc<Assistant>>> = Arc::default();
+    let sink_cell = Arc::clone(&cell);
+    let assistant = Arc::new(
+        Assistant::new(
+            SafetyConfig::default_windows(),
+            Box::new(os),
+            AuditLog::new(audit_path.clone()),
+            Box::new(move |event| {
+                sink.lock().unwrap().push(event.clone());
+                if let Some(assistant) = sink_cell.get() {
+                    on_event(&event, assistant);
+                }
+            }),
+        )
+        .with_speaker(speaker),
+    );
+    cell.set(Arc::clone(&assistant)).ok().unwrap();
+    Fixture {
+        assistant,
+        events,
+        audit_path,
+        _dir: dir,
+    }
+}
+
+fn voice_fixture(os: impl OsAdapter + Send + Sync + 'static, tts: &Arc<FakeTts>) -> Fixture {
+    voice_fixture_with(os, Box::new(SharedTts(Arc::clone(tts))), |_, _| {})
+}
+
+fn clear(events: &Events) {
+    events.lock().unwrap().clear();
+}
+
+fn audit_lines(path: &Path) -> Vec<serde_json::Value> {
+    std::fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+
+/// Polls `condition` for up to five seconds.
+fn wait_until(what: &str, condition: impl Fn() -> bool) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !condition() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for {what}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn start_listening_from_idle_enters_listening_and_emits() {
+    let tts = Arc::new(FakeTts::new());
+    let f = voice_fixture(MockOs::default(), &tts);
+
+    assert_eq!(f.assistant.start_listening(), Ok(()));
+
+    assert_eq!(f.assistant.state(), AssistantState::Listening);
+    assert_eq!(
+        *f.events.lock().unwrap(),
+        vec![state(AssistantState::Listening)]
+    );
+}
+
+#[test]
+fn start_listening_from_error_resets_then_listens() {
+    let tts = Arc::new(FakeTts::new());
+    let f = voice_fixture(MockOs::default(), &tts);
+    f.assistant.submit("gibberish");
+    assert_eq!(f.assistant.state(), AssistantState::Error);
+    clear(&f.events);
+
+    assert_eq!(f.assistant.start_listening(), Ok(()));
+
+    assert_eq!(f.assistant.state(), AssistantState::Listening);
+    assert_eq!(
+        *f.events.lock().unwrap(),
+        vec![
+            state(AssistantState::Idle),
+            state(AssistantState::Listening)
+        ]
+    );
+}
+
+#[test]
+fn start_listening_twice_emits_only_one_change() {
+    let tts = Arc::new(FakeTts::new());
+    let f = voice_fixture(MockOs::default(), &tts);
+
+    assert_eq!(f.assistant.start_listening(), Ok(()));
+    assert_eq!(f.assistant.start_listening(), Ok(()));
+    assert_eq!(f.assistant.start_listening(), Ok(()));
+
+    assert_eq!(f.assistant.state(), AssistantState::Listening);
+    assert_eq!(
+        *f.events.lock().unwrap(),
+        vec![state(AssistantState::Listening)]
+    );
+}
+
+#[test]
+fn start_listening_while_processing_is_rejected() {
+    let (os, gates) = gated(1);
+    let tts = Arc::new(FakeTts::new());
+    let f = voice_fixture(os, &tts);
+    let running = {
+        let a = Arc::clone(&f.assistant);
+        std::thread::spawn(move || a.submit("open notepad"))
+    };
+    gates.started.recv().unwrap();
+
+    let refused = f.assistant.start_listening();
+
+    assert_eq!(
+        refused,
+        Err("I'm busy with another command. Try again in a moment.".to_string())
+    );
+    assert_eq!(f.assistant.state(), AssistantState::Processing);
+    gates.release[0].send(()).unwrap();
+    assert!(matches!(running.join().unwrap(), ActionResult::Ok { .. }));
+    assert_eq!(f.assistant.state(), AssistantState::Idle);
+}
+
+#[test]
+fn start_listening_while_speaking_stops_speech_and_listens() {
+    let tts = Arc::new(FakeTts::gated());
+    let f = voice_fixture(MockOs::default(), &tts);
+    f.assistant.start_listening().unwrap();
+    let speaking = {
+        let a = Arc::clone(&f.assistant);
+        std::thread::spawn(move || a.submit_voice("open notepad"))
+    };
+    wait_until("speech to start", || tts.spoken().len() == 1);
+    assert_eq!(f.assistant.state(), AssistantState::Speaking);
+
+    assert_eq!(f.assistant.start_listening(), Ok(()));
+
+    assert_eq!(tts.stop_count(), 1, "the new press must stop speech");
+    assert_eq!(f.assistant.state(), AssistantState::Listening);
+    let result = speaking.join().unwrap();
+    assert!(matches!(result, ActionResult::Ok { .. }), "{result:?}");
+    assert_eq!(
+        f.assistant.state(),
+        AssistantState::Listening,
+        "the interrupted command must not end the new listen"
+    );
+    assert_eq!(finished_count(&f.events), 0);
+}
+
+#[test]
+fn start_listening_while_speaking_a_failure_keeps_the_new_listen() {
+    // The interrupted command failed. Listening -> Error is a legal transition, so only the
+    // generation bump on the press stops it from ending the new listen with a stray failure.
+    let tts = Arc::new(FakeTts::gated());
+    let f = voice_fixture(MockOs::default(), &tts);
+    f.assistant.start_listening().unwrap();
+    let speaking = {
+        let a = Arc::clone(&f.assistant);
+        std::thread::spawn(move || a.submit_voice("open definitely-not-an-app"))
+    };
+    wait_until("speech to start", || tts.spoken().len() == 1);
+    assert_eq!(f.assistant.state(), AssistantState::Speaking);
+
+    assert_eq!(f.assistant.start_listening(), Ok(()));
+
+    let result = speaking.join().unwrap();
+    assert!(matches!(result, ActionResult::Failed { .. }), "{result:?}");
+    assert_eq!(
+        f.assistant.state(),
+        AssistantState::Listening,
+        "the interrupted failing command must not end the new listen"
+    );
+    assert_eq!(finished_count(&f.events), 0);
+}
+
+#[test]
+fn submit_voice_runs_the_command_and_speaks_the_reply() {
+    let os = MockOs::default();
+    let tts = Arc::new(FakeTts::new());
+    let f = voice_fixture(os.clone(), &tts);
+    f.assistant.start_listening().unwrap();
+    clear(&f.events);
+
+    let result = f.assistant.submit_voice("open notepad");
+
+    let message = match &result {
+        ActionResult::Ok { message } => message.clone(),
+        other => panic!("expected Ok, got {other:?}"),
+    };
+    assert_eq!(os.calls.lock().unwrap().len(), 1);
+    assert_eq!(tts.spoken(), vec![voice::speakable(&message)]);
+    assert_eq!(f.assistant.state(), AssistantState::Idle);
+    assert_eq!(
+        *f.events.lock().unwrap(),
+        vec![
+            AssistantEvent::CommandReceived {
+                text: "open notepad".into()
+            },
+            state(AssistantState::Processing),
+            state(AssistantState::Speaking),
+            state(AssistantState::Idle),
+            AssistantEvent::Finished {
+                result: result.clone()
+            },
+        ]
+    );
+    let lines = audit_lines(&f.audit_path);
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0]["input"], "open notepad");
+    assert_eq!(lines[0]["outcome"]["type"], "Ok");
+}
+
+#[test]
+fn submit_voice_does_not_speak_when_replies_are_off() {
+    let tts = Arc::new(FakeTts::new());
+    let f = voice_fixture(MockOs::default(), &tts);
+    f.assistant.set_speak_replies(false);
+    f.assistant.start_listening().unwrap();
+    clear(&f.events);
+
+    let result = f.assistant.submit_voice("open notepad");
+
+    assert!(matches!(result, ActionResult::Ok { .. }), "{result:?}");
+    assert!(tts.spoken().is_empty());
+    assert_eq!(f.assistant.state(), AssistantState::Idle);
+    assert!(!f
+        .events
+        .lock()
+        .unwrap()
+        .contains(&state(AssistantState::Speaking)));
+    assert_eq!(finished_count(&f.events), 1);
+}
+
+#[test]
+fn submit_voice_speaks_failures() {
+    let os = MockOs::default();
+    let tts = Arc::new(FakeTts::new());
+    let f = voice_fixture(os.clone(), &tts);
+    f.assistant.start_listening().unwrap();
+
+    let result = f.assistant.submit_voice("open definitely-not-an-app");
+
+    let reason = match &result {
+        ActionResult::Failed { reason } => reason.clone(),
+        other => panic!("expected Failed, got {other:?}"),
+    };
+    assert_eq!(tts.spoken(), vec![voice::speakable(&reason)]);
+    assert!(os.calls.lock().unwrap().is_empty());
+    assert_eq!(f.assistant.state(), AssistantState::Error);
+    assert_eq!(finished_count(&f.events), 1);
+}
+
+#[test]
+fn submit_voice_speech_failure_does_not_change_the_result() {
+    let os = MockOs::default();
+    let f = voice_fixture_with(os.clone(), Box::new(FailingTts), |_, _| {});
+    f.assistant.start_listening().unwrap();
+
+    let result = f.assistant.submit_voice("open notepad");
+
+    assert!(matches!(result, ActionResult::Ok { .. }), "{result:?}");
+    assert_eq!(os.calls.lock().unwrap().len(), 1);
+    assert_eq!(f.assistant.state(), AssistantState::Idle);
+    let events = f.events.lock().unwrap().clone();
+    assert_eq!(
+        events.last(),
+        Some(&AssistantEvent::Finished {
+            result: result.clone()
+        })
+    );
+}
+
+#[test]
+fn typed_submit_is_never_spoken() {
+    let tts = Arc::new(FakeTts::new());
+    let f = voice_fixture(MockOs::default(), &tts);
+
+    let ok = f.assistant.submit("open notepad");
+    let failed = f.assistant.submit("gibberish");
+
+    assert!(matches!(ok, ActionResult::Ok { .. }));
+    assert!(matches!(failed, ActionResult::Failed { .. }));
+    assert!(tts.spoken().is_empty());
+    assert!(!f
+        .events
+        .lock()
+        .unwrap()
+        .contains(&state(AssistantState::Speaking)));
+}
+
+#[test]
+fn cancel_during_speaking_stops_speech_and_goes_idle() {
+    let tts = Arc::new(FakeTts::gated());
+    let f = voice_fixture(MockOs::default(), &tts);
+    f.assistant.start_listening().unwrap();
+    let speaking = {
+        let a = Arc::clone(&f.assistant);
+        std::thread::spawn(move || a.submit_voice("open notepad"))
+    };
+    wait_until("speech to start", || tts.spoken().len() == 1);
+    assert_eq!(f.assistant.state(), AssistantState::Speaking);
+
+    f.assistant.cancel();
+
+    assert_eq!(tts.stop_count(), 1);
+    assert_eq!(f.assistant.state(), AssistantState::Idle);
+    let result = speaking.join().unwrap();
+    assert!(
+        matches!(result, ActionResult::Ok { .. }),
+        "the caller still gets the true result: {result:?}"
+    );
+    assert_eq!(f.assistant.state(), AssistantState::Idle);
+    assert_eq!(finished_count(&f.events), 0);
+}
+
+#[test]
+fn cancel_between_reply_ready_and_speak_says_nothing() {
+    // The event sink cancels as soon as the assistant announces `Speaking`, which happens
+    // after the reply is ready and before `speak` is called. A stop issued before `speak`
+    // is entered is not remembered by the real speaker, so the assistant itself must
+    // notice it no longer owns the state and stay silent.
+    let tts = Arc::new(FakeTts::new());
+    let f = voice_fixture_with(
+        MockOs::default(),
+        Box::new(SharedTts(Arc::clone(&tts))),
+        |event, assistant| {
+            if *event == state(AssistantState::Speaking) {
+                assistant.cancel();
+            }
+        },
+    );
+    f.assistant.start_listening().unwrap();
+
+    let result = f.assistant.submit_voice("open notepad");
+
+    assert!(matches!(result, ActionResult::Ok { .. }), "{result:?}");
+    assert!(tts.spoken().is_empty(), "spoke {:?}", tts.spoken());
+    assert_eq!(f.assistant.state(), AssistantState::Idle);
+    assert_eq!(finished_count(&f.events), 0);
+}
+
+#[test]
+fn cancel_during_listening_goes_idle() {
+    let tts = Arc::new(FakeTts::new());
+    let f = voice_fixture(MockOs::default(), &tts);
+    f.assistant.start_listening().unwrap();
+
+    f.assistant.cancel();
+
+    assert_eq!(f.assistant.state(), AssistantState::Idle);
+    assert_eq!(
+        f.events.lock().unwrap().last(),
+        Some(&state(AssistantState::Idle))
+    );
+}
+
+#[test]
+fn submit_voice_after_cancel_runs_nothing() {
+    let os = MockOs::default();
+    let tts = Arc::new(FakeTts::new());
+    let f = voice_fixture(os.clone(), &tts);
+    f.assistant.start_listening().unwrap();
+    f.assistant.cancel();
+    clear(&f.events);
+
+    let result = f.assistant.submit_voice("open notepad");
+
+    assert_eq!(
+        result,
+        ActionResult::Failed {
+            reason: "I'm not listening. Hold the talk key and try again.".into()
+        }
+    );
+    assert!(os.calls.lock().unwrap().is_empty());
+    assert!(tts.spoken().is_empty());
+    assert_eq!(f.assistant.state(), AssistantState::Idle);
+    assert!(f.events.lock().unwrap().is_empty());
+}
+
+#[test]
+fn fail_listening_sets_error_emits_finished_and_audits() {
+    let tts = Arc::new(FakeTts::new());
+    let f = voice_fixture(MockOs::default(), &tts);
+    f.assistant.start_listening().unwrap();
+    clear(&f.events);
+
+    let result = f.assistant.fail_listening("I didn't hear anything.");
+
+    let expected = ActionResult::Failed {
+        reason: "I didn't hear anything.".into(),
+    };
+    assert_eq!(result, expected);
+    assert_eq!(f.assistant.state(), AssistantState::Error);
+    assert_eq!(
+        *f.events.lock().unwrap(),
+        vec![
+            state(AssistantState::Error),
+            AssistantEvent::Finished { result: expected }
+        ]
+    );
+    let lines = audit_lines(&f.audit_path);
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0]["intent"]["type"], "Unknown");
+    assert_eq!(lines[0]["intent"]["raw"], "");
+    assert_eq!(lines[0]["outcome"]["type"], "Failed");
+}
+
+#[test]
+fn fail_listening_after_cancel_is_a_noop_on_state() {
+    let tts = Arc::new(FakeTts::new());
+    let f = voice_fixture(MockOs::default(), &tts);
+    f.assistant.start_listening().unwrap();
+    f.assistant.cancel();
+    clear(&f.events);
+
+    let result = f.assistant.fail_listening("I didn't hear anything.");
+
+    assert!(matches!(result, ActionResult::Failed { .. }), "{result:?}");
+    assert_eq!(f.assistant.state(), AssistantState::Idle);
+    assert!(f.events.lock().unwrap().is_empty());
+}
+
+#[test]
+fn voice_transcript_with_unsafe_request_is_still_refused() {
+    let os = MockOs::default();
+    let tts = Arc::new(FakeTts::new());
+    let f = voice_fixture(os.clone(), &tts);
+    f.assistant.start_listening().unwrap();
+
+    let result = f
+        .assistant
+        .submit_voice("open file C:\\Windows\\system32\\evil.vbe");
+
+    assert!(matches!(result, ActionResult::Failed { .. }), "{result:?}");
+    assert!(os.calls.lock().unwrap().is_empty());
+    assert_eq!(f.assistant.state(), AssistantState::Error);
+    let lines = audit_lines(&f.audit_path);
+    assert_eq!(lines.len(), 1);
+    assert_eq!(
+        lines[0]["input"],
+        "open file C:\\Windows\\system32\\evil.vbe"
+    );
+}
+
+#[test]
+fn whisper_style_phrases_run_after_the_transcript_is_cleaned() {
+    for (heard, call) in [
+        (" Open Notepad.", "launch"),
+        (" Open GitHub.", "open_url https://github.com"),
+        (" Go to YouTube.", "open_url https://www.youtube.com"),
+    ] {
+        let os = MockOs::default();
+        let tts = Arc::new(FakeTts::new());
+        let f = voice_fixture(os.clone(), &tts);
+        f.assistant.start_listening().unwrap();
+
+        let text = voice::clean_transcript(heard).expect("has content");
+        let result = f.assistant.submit_voice(&text);
+
+        assert!(
+            matches!(result, ActionResult::Ok { .. }),
+            "{heard}: {result:?}"
+        );
+        let calls = os.calls.lock().unwrap().clone();
+        assert_eq!(calls.len(), 1, "{heard}");
+        assert!(calls[0].starts_with(call), "{heard}: {calls:?}");
+    }
+}
+
+#[test]
+fn typed_submit_while_listening_is_rejected_and_state_stays_listening() {
+    let os = MockOs::default();
+    let tts = Arc::new(FakeTts::new());
+    let f = voice_fixture(os.clone(), &tts);
+    f.assistant.start_listening().unwrap();
+    clear(&f.events);
+
+    let result = f.assistant.submit("open notepad");
+
+    assert!(
+        matches!(&result, ActionResult::Failed { reason } if reason.contains("busy")),
+        "{result:?}"
+    );
+    assert!(os.calls.lock().unwrap().is_empty());
+    assert_eq!(f.assistant.state(), AssistantState::Listening);
+    assert!(
+        f.events.lock().unwrap().is_empty(),
+        "no state change announced"
+    );
+    let lines = audit_lines(&f.audit_path);
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0]["input"], "open notepad");
+    assert_eq!(lines[0]["outcome"]["type"], "Failed");
+
+    // The voice command that owns the listen still runs.
+    let spoken = f.assistant.submit_voice("open notepad");
+    assert!(matches!(spoken, ActionResult::Ok { .. }), "{spoken:?}");
+}

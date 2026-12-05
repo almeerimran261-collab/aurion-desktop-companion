@@ -31,7 +31,7 @@ describe("App keyboard", () => {
     api.cancel.mockReset().mockResolvedValue(undefined);
     api.hideWindow.mockReset().mockResolvedValue(undefined);
     api.getSettings.mockReset().mockResolvedValue({
-      settings: { shortcut: "Ctrl+Alt+Space", apps: [], sites: [] },
+      settings: { shortcut: "Ctrl+Alt+A", apps: [], sites: [], push_to_talk: "Ctrl+Alt+V", speak_replies: true, start_with_windows: false },
       warning: null,
     });
     api.listener = null;
@@ -49,6 +49,20 @@ describe("App keyboard", () => {
     expect(api.cancel).toHaveBeenCalledTimes(1);
     expect(api.hideWindow).not.toHaveBeenCalled();
   });
+
+  it.each(["Listening", "Speaking"] as const)(
+    "Escape cancels (and does not just hide) while %s",
+    async (name) => {
+      render(<App />);
+      await waitFor(() => expect(api.listener).not.toBeNull());
+      act(() => api.listener?.({ type: "StateChanged", state: { type: name } }));
+
+      fireEvent.keyDown(document, { key: "Escape" });
+
+      expect(api.cancel).toHaveBeenCalledTimes(1);
+      expect(api.hideWindow).not.toHaveBeenCalled();
+    },
+  );
 
   it("Escape hides the window when idle", async () => {
     render(<App />);
@@ -72,7 +86,7 @@ describe("App keyboard", () => {
 
   it("shows a startup warning in the main panel without opening Settings", async () => {
     api.getSettings.mockResolvedValue({
-      settings: { shortcut: "Ctrl+Alt+Space", apps: [], sites: [] },
+      settings: { shortcut: "Ctrl+Alt+A", apps: [], sites: [], push_to_talk: "Ctrl+Alt+V", speak_replies: true, start_with_windows: false },
       warning: "Your settings file could not be used, so defaults are active.",
     });
     render(<App />);
@@ -80,6 +94,18 @@ describe("App keyboard", () => {
     expect(
       await screen.findByText("Your settings file could not be used, so defaults are active."),
     ).toBeInTheDocument();
+  });
+
+  it("app_shows_the_mic_indicator_when_the_backend_reports_listening", async () => {
+    render(<App />);
+    await waitFor(() => expect(api.listener).not.toBeNull());
+    expect(screen.queryByText("Microphone is on. Release the key to send.")).toBeNull();
+
+    act(() => api.listener?.({ type: "StateChanged", state: { type: "Listening" } }));
+    expect(screen.getByText("Microphone is on. Release the key to send.")).toBeInTheDocument();
+
+    act(() => api.listener?.({ type: "StateChanged", state: { type: "Idle" } }));
+    expect(screen.queryByText("Microphone is on. Release the key to send.")).toBeNull();
   });
 
   it("shows no warning banner when everything loaded fine", async () => {

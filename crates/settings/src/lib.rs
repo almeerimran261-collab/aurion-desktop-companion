@@ -59,6 +59,16 @@ pub fn validate(s: &UserSettings) -> Result<(), SettingsError> {
 /// app that moved never costs the user the rest of their settings.
 fn validate_structure(s: &UserSettings) -> Result<(), SettingsError> {
     validate_shortcut(&s.shortcut)?;
+    validate_shortcut(&s.push_to_talk)?;
+    let squash = |v: &str| {
+        v.chars()
+            .filter(|c| !c.is_whitespace())
+            .collect::<String>()
+            .to_lowercase()
+    };
+    if squash(&s.shortcut) == squash(&s.push_to_talk) {
+        return invalid("The push-to-talk shortcut must be different from the summon shortcut.");
+    }
     if s.apps.len() > MAX_ENTRIES || s.sites.len() > MAX_ENTRIES {
         return invalid(format!(
             "At most {MAX_ENTRIES} apps and {MAX_ENTRIES} sites are allowed."
@@ -88,6 +98,9 @@ fn validate_structure(s: &UserSettings) -> Result<(), SettingsError> {
 pub fn normalize(s: &UserSettings) -> UserSettings {
     UserSettings {
         shortcut: s.shortcut.trim().to_string(),
+        push_to_talk: s.push_to_talk.trim().to_string(),
+        speak_replies: s.speak_replies,
+        start_with_windows: s.start_with_windows,
         apps: s
             .apps
             .iter()
@@ -147,16 +160,14 @@ pub fn load(path: &Path) -> SettingsSnapshot {
                 serde_json::from_slice::<UserSettings>(&bytes).map_err(|e| e.to_string())
             })
             .and_then(|s| {
+                let (s, changed) = resolve_shortcut_clash(s);
                 validate_structure(&s)
-                    .map(|()| normalize(&s))
+                    .map(|()| (normalize(&s), changed))
                     .map_err(|e| e.to_string())
             })
     };
     match parsed {
-        Ok(settings) => SettingsSnapshot {
-            settings,
-            warning: None,
-        },
+        Ok((settings, warning)) => SettingsSnapshot { settings, warning },
         Err(reason) => {
             let bad = free_backup_name(path);
             let moved = fs::rename(path, &bad).is_ok();
@@ -171,6 +182,42 @@ pub fn load(path: &Path) -> SettingsSnapshot {
         }
     }
 }
+
+/// Settings saved before push-to-talk existed can use, as their summon key, the key that is
+/// now the push-to-talk default. Only the push-to-talk key is replaced (the first of
+/// [`FALLBACK_PUSH_TO_TALK`] that differs from the summon key) so the user's apps and sites
+/// are not lost; the warning says what changed. Anything else wrong is left to
+/// `validate_structure`.
+fn resolve_shortcut_clash(mut s: UserSettings) -> (UserSettings, Option<String>) {
+    let squash = |v: &str| {
+        v.chars()
+            .filter(|c| !c.is_whitespace())
+            .collect::<String>()
+            .to_lowercase()
+    };
+    let clash = validate_shortcut(&s.shortcut).is_ok()
+        && validate_shortcut(&s.push_to_talk).is_ok()
+        && squash(&s.shortcut) == squash(&s.push_to_talk);
+    if !clash {
+        return (s, None);
+    }
+    let summon = squash(&s.shortcut);
+    let Some(replacement) = FALLBACK_PUSH_TO_TALK
+        .iter()
+        .find(|candidate| squash(candidate) != summon)
+    else {
+        return (s, None);
+    };
+    let warning = format!(
+        "Your summon shortcut ({}) is the same as the push-to-talk shortcut, so push-to-talk is now {replacement}. Change it in Settings if you prefer another key.",
+        s.shortcut.trim()
+    );
+    s.push_to_talk = (*replacement).to_string();
+    (s, Some(warning))
+}
+
+/// Tried in order when a saved summon key clashes with push-to-talk.
+const FALLBACK_PUSH_TO_TALK: [&str; 3] = ["Ctrl+Alt+V", "Ctrl+Alt+B", "Ctrl+Alt+T"];
 
 /// `<file>.bad`, or `<file>.bad.1`, `.bad.2`, ... so an earlier backup is never overwritten.
 fn free_backup_name(path: &Path) -> PathBuf {
@@ -199,7 +246,7 @@ pub fn save(path: &Path, s: &UserSettings) -> Result<(), SettingsError> {
 }
 
 fn validate_shortcut(shortcut: &str) -> Result<(), SettingsError> {
-    let hint = "Use a modifier and one key, for example Ctrl+Alt+Space.";
+    let hint = "Use a modifier and one key, for example Ctrl+Alt+A.";
     let parts: Vec<&str> = shortcut.split('+').map(str::trim).collect();
     if parts.iter().any(|p| p.is_empty()) {
         return invalid(format!("That shortcut is not valid. {hint}"));

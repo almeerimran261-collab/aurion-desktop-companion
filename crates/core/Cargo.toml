@@ -11,6 +11,7 @@ thiserror = "2"
 router = { path = "../router" }
 safety = { path = "../safety" }
 actions = { path = "../actions" }
+voice = { path = "../voice" }
 
 [dev-dependencies]
 tempfile = "3"

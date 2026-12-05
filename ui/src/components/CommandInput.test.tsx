@@ -29,6 +29,13 @@ describe("CommandInput", () => {
 
     expect(screen.getByLabelText("Command")).toBeDisabled();
   });
+
+  it("is disabled while the microphone is listening", () => {
+    render(<CommandInput state={{ type: "Listening" }} onSubmit={vi.fn()} />);
+
+    expect(screen.getByLabelText("Command")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Run" })).toBeDisabled();
+  });
 });
 
 describe("CommandInput focus signal", () => {

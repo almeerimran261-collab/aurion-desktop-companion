@@ -118,6 +118,7 @@ fn save_then_load_round_trips() {
         shortcut: "Ctrl+Shift+K".into(),
         apps: vec![app("tool", &exe)],
         sites: vec![site("docs", "https://docs.rs")],
+        ..UserSettings::default()
     };
     save(&path, &s).unwrap();
     let snap = load(&path);
@@ -172,6 +173,55 @@ fn shortcut_only_modifiers_rejected() {
 fn shortcut_ctrl_alt_space_accepted() {
     assert!(validate(&with_shortcut("Ctrl+Alt+Space")).is_ok());
     assert!(validate(&with_shortcut("ctrl+shift+k")).is_ok());
+}
+
+// ---------- push to talk ----------
+
+fn with_push_to_talk(s: &str) -> UserSettings {
+    UserSettings {
+        push_to_talk: s.into(),
+        ..UserSettings::default()
+    }
+}
+
+#[test]
+fn push_to_talk_must_be_a_valid_shortcut() {
+    assert!(validate(&with_push_to_talk("Ctrl+Alt+V")).is_ok());
+    assert!(validate(&with_push_to_talk("V")).is_err());
+    assert!(validate(&with_push_to_talk("")).is_err());
+    assert!(validate(&with_push_to_talk("Ctrl+Alt")).is_err());
+}
+
+#[test]
+fn push_to_talk_must_differ_from_summon_shortcut() {
+    assert!(validate(&with_push_to_talk(DEFAULT_SHORTCUT)).is_err());
+}
+
+#[test]
+fn push_to_talk_with_different_case_and_spaces_still_counts_as_same() {
+    let s = UserSettings {
+        shortcut: "Ctrl+Alt+A".into(),
+        push_to_talk: "ctrl + alt + a".into(),
+        ..UserSettings::default()
+    };
+    assert!(validate(&s).is_err());
+}
+
+#[test]
+fn voice_fields_survive_save_and_load() {
+    let dir = TempDir::new().unwrap();
+    let path = settings_path(&dir);
+    let s = UserSettings {
+        push_to_talk: " Ctrl+Shift+V ".into(),
+        speak_replies: false,
+        start_with_windows: true,
+        ..UserSettings::default()
+    };
+    save(&path, &s).unwrap();
+    let loaded = load(&path).settings;
+    assert_eq!(loaded.push_to_talk, "Ctrl+Shift+V");
+    assert!(!loaded.speak_replies);
+    assert!(loaded.start_with_windows);
 }
 
 // ---------- apps ----------
@@ -347,6 +397,7 @@ fn stale_app_path_at_load_does_not_wipe_the_other_settings() {
         shortcut: "Ctrl+Shift+K".into(),
         apps: vec![app("portable", &exe)],
         sites: vec![site("docs", "https://docs.rs")],
+        ..UserSettings::default()
     };
     save(&path, &s).unwrap();
     fs::remove_file(&exe).unwrap(); // drive unplugged / app updated away
@@ -382,9 +433,9 @@ fn save_writes_trimmed_path_and_normalised_url() {
     let path = settings_path(&dir);
     let exe = exe_in(&dir, "tool.exe");
     let s = UserSettings {
-        shortcut: "Ctrl+Alt+Space".into(),
         apps: vec![app(" Tool ", &format!("  {exe}\n"))],
         sites: vec![site("docs", " HTTPS://Docs.RS/Std ")],
+        ..UserSettings::default()
     };
     save(&path, &s).unwrap();
     let saved = load(&path).settings;
@@ -398,9 +449,9 @@ fn build_config_uses_the_trimmed_path_and_normalised_url() {
     let dir = TempDir::new().unwrap();
     let exe = exe_in(&dir, "tool.exe");
     let s = UserSettings {
-        shortcut: "Ctrl+Alt+Space".into(),
         apps: vec![app("tool", &format!(" {exe} "))],
         sites: vec![site("docs", "HTTPS://Docs.RS")],
+        ..UserSettings::default()
     };
     let cfg = build_config(&s);
     assert_eq!(cfg.apps.get("tool"), Some(&PathBuf::from(&exe)));
@@ -430,4 +481,58 @@ fn modifier_spellings_the_parser_understands_are_accepted() {
     ] {
         assert!(validate(&with_shortcut(s)).is_ok(), "{s}");
     }
+}
+
+// ---------- upgrade: a saved summon key equal to the new push-to-talk default ----------
+
+#[test]
+fn saved_summon_key_equal_to_push_to_talk_keeps_apps_and_sites() {
+    let dir = TempDir::new().unwrap();
+    let path = settings_path(&dir);
+    let exe = exe_in(&dir, "tool.exe");
+    let file = serde_json::json!({
+        "shortcut": "Ctrl+Alt+V",
+        "apps": [{ "name": "tool", "path": exe }],
+        "sites": [{ "name": "docs", "url": "https://docs.rs" }],
+    });
+    fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+
+    let snap = load(&path);
+
+    assert_eq!(snap.settings.shortcut, "Ctrl+Alt+V");
+    assert_eq!(snap.settings.push_to_talk, "Ctrl+Alt+B");
+    assert_eq!(snap.settings.apps, vec![app("tool", &exe)]);
+    assert_eq!(snap.settings.sites, vec![site("docs", "https://docs.rs")]);
+    let warning = snap.warning.expect("the change is reported");
+    assert!(
+        warning.contains("push-to-talk") && warning.contains("Ctrl+Alt+B"),
+        "{warning}"
+    );
+    assert!(!bad_copy(&path).exists(), "the file is not set aside");
+    // Saving still insists on two different keys.
+    assert!(validate(&UserSettings {
+        shortcut: "Ctrl+Alt+V".into(),
+        push_to_talk: "Ctrl+Alt+V".into(),
+        ..UserSettings::default()
+    })
+    .is_err());
+}
+
+#[test]
+fn replacement_push_to_talk_skips_a_summon_key_that_equals_the_first_choice() {
+    let dir = TempDir::new().unwrap();
+    let path = settings_path(&dir);
+    fs::write(
+        &path,
+        br#"{"shortcut":"ctrl + alt + v","push_to_talk":"Ctrl+Alt+V"}"#,
+    )
+    .unwrap();
+    assert_eq!(load(&path).settings.push_to_talk, "Ctrl+Alt+B");
+
+    fs::write(
+        &path,
+        br#"{"shortcut":"Ctrl+Alt+B","push_to_talk":"Ctrl+Alt+B"}"#,
+    )
+    .unwrap();
+    assert_eq!(load(&path).settings.push_to_talk, "Ctrl+Alt+V");
 }

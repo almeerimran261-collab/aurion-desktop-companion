@@ -5,4 +5,4 @@ import type { SiteEntry } from "./SiteEntry";
 /**
  * Everything the user can configure. Stored as `settings.json`.
  */
-export type UserSettings = { shortcut: string, apps: Array<AppEntry>, sites: Array<SiteEntry>, };
+export type UserSettings = { shortcut: string, apps: Array<AppEntry>, sites: Array<SiteEntry>, push_to_talk: string, speak_replies: boolean, start_with_windows: boolean, };

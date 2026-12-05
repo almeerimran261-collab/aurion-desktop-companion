@@ -16,7 +16,7 @@ vi.mock("../tauriApi", () => ({
 import { SettingsView } from "./SettingsView";
 
 const base: SettingsSnapshot = {
-  settings: { shortcut: "Ctrl+Alt+Space", apps: [], sites: [] },
+  settings: { shortcut: "Ctrl+Alt+A", apps: [], sites: [], push_to_talk: "Ctrl+Alt+V", speak_replies: true, start_with_windows: false },
   warning: null,
 };
 
@@ -36,6 +36,9 @@ describe("SettingsView", () => {
         shortcut: "Ctrl+Shift+K",
         apps: [{ name: "tool", path: "C:\\Tools\\tool.exe" }],
         sites: [{ name: "docs", url: "https://docs.rs" }],
+        push_to_talk: "Ctrl+Alt+V",
+        speak_replies: true,
+        start_with_windows: false,
       },
       warning: null,
     });
@@ -60,9 +63,12 @@ describe("SettingsView", () => {
 
     await waitFor(() =>
       expect(api.saveSettings).toHaveBeenCalledExactlyOnceWith({
-        shortcut: "Ctrl+Alt+Space",
+        shortcut: "Ctrl+Alt+A",
         apps: [{ name: "notepad++", path: "C:\\Tools\\npp.exe" }],
         sites: [],
+        push_to_talk: "Ctrl+Alt+V",
+        speak_replies: true,
+        start_with_windows: false,
       }),
     );
   });
@@ -70,12 +76,15 @@ describe("SettingsView", () => {
   it("remove site row removes it from the payload", async () => {
     loaded({
       settings: {
-        shortcut: "Ctrl+Alt+Space",
+        shortcut: "Ctrl+Alt+A",
         apps: [],
         sites: [
           { name: "docs", url: "https://docs.rs" },
           { name: "rust", url: "https://rust-lang.org" },
         ],
+        push_to_talk: "Ctrl+Alt+V",
+        speak_replies: true,
+        start_with_windows: false,
       },
       warning: null,
     });
@@ -87,9 +96,12 @@ describe("SettingsView", () => {
 
     await waitFor(() =>
       expect(api.saveSettings).toHaveBeenCalledWith({
-        shortcut: "Ctrl+Alt+Space",
+        shortcut: "Ctrl+Alt+A",
         apps: [],
         sites: [{ name: "rust", url: "https://rust-lang.org" }],
+        push_to_talk: "Ctrl+Alt+V",
+        speak_replies: true,
+        start_with_windows: false,
       }),
     );
   });
@@ -97,7 +109,7 @@ describe("SettingsView", () => {
   it("shows the backend error and keeps what was typed", async () => {
     loaded(base);
     api.saveSettings.mockRejectedValue(
-      "Could not use Ctrl+Alt+Space; another program may already use it.",
+      "Could not use Ctrl+Alt+A; another program may already use it.",
     );
     render(<SettingsView onClose={vi.fn()} />);
     const box = await screen.findByLabelText("Shortcut");
@@ -107,7 +119,7 @@ describe("SettingsView", () => {
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Could not use Ctrl+Alt+Space; another program may already use it.",
+      "Could not use Ctrl+Alt+A; another program may already use it.",
     );
     expect(screen.getByLabelText("Shortcut")).toHaveValue("Ctrl+Alt+Q");
   });
@@ -137,6 +149,60 @@ describe("SettingsView", () => {
 
     finish();
     expect(await screen.findByRole("button", { name: "Save" })).toBeEnabled();
+  });
+
+  it("shows_voice_fields_from_loaded_settings", async () => {
+    loaded({
+      settings: { ...base.settings, push_to_talk: "Ctrl+Alt+B", speak_replies: false, start_with_windows: true },
+      warning: null,
+    });
+    render(<SettingsView onClose={vi.fn()} />);
+
+    expect(await screen.findByLabelText("Push-to-talk key")).toHaveValue("Ctrl+Alt+B");
+    expect(screen.getByLabelText("Speak replies aloud")).not.toBeChecked();
+    expect(screen.getByLabelText("Start AURION when I sign in to Windows")).toBeChecked();
+  });
+
+  it("toggling_speak_replies_and_start_with_windows_changes_the_payload", async () => {
+    loaded(base);
+    render(<SettingsView onClose={vi.fn()} />);
+    await screen.findByLabelText("Shortcut");
+
+    await userEvent.click(screen.getByLabelText("Speak replies aloud"));
+    await userEvent.click(screen.getByLabelText("Start AURION when I sign in to Windows"));
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(api.saveSettings).toHaveBeenCalledExactlyOnceWith({
+        shortcut: "Ctrl+Alt+A",
+        apps: [],
+        sites: [],
+        push_to_talk: "Ctrl+Alt+V",
+        speak_replies: false,
+        start_with_windows: true,
+      }),
+    );
+  });
+
+  it("editing_push_to_talk_changes_the_payload", async () => {
+    loaded(base);
+    render(<SettingsView onClose={vi.fn()} />);
+    const box = await screen.findByLabelText("Push-to-talk key");
+
+    await userEvent.clear(box);
+    await userEvent.type(box, "Ctrl+Alt+B");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(api.saveSettings).toHaveBeenCalledExactlyOnceWith({
+        shortcut: "Ctrl+Alt+A",
+        apps: [],
+        sites: [],
+        push_to_talk: "Ctrl+Alt+B",
+        speak_replies: true,
+        start_with_windows: false,
+      }),
+    );
   });
 
   it("Back calls onClose", async () => {

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { CancelButton } from "./components/CancelButton";
 import { CommandInput } from "./components/CommandInput";
+import { MicIndicator } from "./components/MicIndicator";
 import { ResultView } from "./components/ResultView";
 import { SettingsView } from "./components/SettingsView";
 import { StateBadge } from "./components/StateBadge";
@@ -20,11 +21,17 @@ export function App() {
       .catch(() => undefined);
   }, []);
 
-  // Escape stops a running command; when nothing is running it hides the window.
+  // Escape stops whatever is running (recording, recognition, command, speech); when nothing
+  // is running it hides the window.
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       if (event.key !== "Escape") return;
-      if (state.type === "Processing") void cancel();
+      if (
+        state.type === "Listening" ||
+        state.type === "Processing" ||
+        state.type === "Speaking"
+      )
+        void cancel();
       else void api.hideWindow().catch(() => undefined);
     }
     document.addEventListener("keydown", onKeyDown);
@@ -52,6 +59,7 @@ export function App() {
           Settings
         </button>
       </header>
+      <MicIndicator state={state} />
       {startupWarning && (
         <p role="status" className="result result-failed">
           {startupWarning}

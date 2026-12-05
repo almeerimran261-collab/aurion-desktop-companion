@@ -38,20 +38,29 @@ Voice text is untrusted input, exactly like typed text: it goes through the same
 ```
 push-to-talk key pressed
   -> window shown, state Listening, mic indicator on
-  -> Recorder records (stops on key release, on cancel, or at the 30 s cap;
-     a watchdog releases the key by itself after 31 s)
+  -> Recorder records (stops on key release, on cancel, when the window is hidden
+     or closed, or at the 30 s cap; a watchdog releases the key by itself after 31 s)
 key released
   -> samples written to a temp WAV (the only copy of the audio)
   -> SttEngine runs whisper-cli (fixed arguments, fixed model path, offline)
   -> temp WAV deleted (also on error and cancel)
   -> transcript
   -> state Processing: router::parse -> safety::validate -> actions::execute
-  -> audit log (the transcript text only)
+  -> audit log (the transcript text only; a listen that failed before any text, such as
+     no microphone or nothing heard, is logged with empty text)
   -> reply; if spoken replies are on: state Speaking -> TtsEngine speaks
   -> Idle (or Error)
 
-cancel (Esc or the word "cancel")
+cancel (Esc or the Cancel button; VoiceRuntime::on_cancel)
   -> stops Recorder, SttEngine and TtsEngine, deletes any temp WAV, state Idle
+
+window hidden or closed while recording (Esc when idle, summon key, tray, close button)
+  -> VoiceRuntime::on_window_hidden does the same cancel; if nothing is recording it
+     does nothing, so recognition and speech carry on
 ```
+
+The typed or spoken word "cancel" is an `Intent::Cancel` and only moves the state machine to Idle. It does not stop a recording or recognition in progress (a spoken "cancel" can only arrive after recording ended).
+
+The mic indicator follows the `Listening` state, which lasts from key press until the result is ready, so it is also shown during recognition.
 
 State machine additions in Milestone 3: `Idle -> Listening` (key pressed), `Listening -> Processing` (transcript ready), `Listening -> Error` (no microphone, nothing heard, voice not set up), `Processing -> Speaking` (reply ready, voice commands only), `Speaking -> Idle or Error`; `Cancel` works from every state. Pressing the key while Processing is refused as busy; pressing it while Speaking stops the speech and starts listening.

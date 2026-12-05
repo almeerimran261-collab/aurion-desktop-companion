@@ -50,6 +50,20 @@ describe("App keyboard", () => {
     expect(api.hideWindow).not.toHaveBeenCalled();
   });
 
+  it.each(["Listening", "Speaking"] as const)(
+    "Escape cancels (and does not just hide) while %s",
+    async (name) => {
+      render(<App />);
+      await waitFor(() => expect(api.listener).not.toBeNull());
+      act(() => api.listener?.({ type: "StateChanged", state: { type: name } }));
+
+      fireEvent.keyDown(document, { key: "Escape" });
+
+      expect(api.cancel).toHaveBeenCalledTimes(1);
+      expect(api.hideWindow).not.toHaveBeenCalled();
+    },
+  );
+
   it("Escape hides the window when idle", async () => {
     render(<App />);
     await waitFor(() => expect(api.listener).not.toBeNull());

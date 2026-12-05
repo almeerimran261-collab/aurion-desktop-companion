@@ -21,11 +21,17 @@ export function App() {
       .catch(() => undefined);
   }, []);
 
-  // Escape stops a running command; when nothing is running it hides the window.
+  // Escape stops whatever is running (recording, recognition, command, speech); when nothing
+  // is running it hides the window.
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       if (event.key !== "Escape") return;
-      if (state.type === "Processing") void cancel();
+      if (
+        state.type === "Listening" ||
+        state.type === "Processing" ||
+        state.type === "Speaking"
+      )
+        void cancel();
       else void api.hideWindow().catch(() => undefined);
     }
     document.addEventListener("keydown", onKeyDown);

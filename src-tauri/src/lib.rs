@@ -1,3 +1,4 @@
+pub mod autostart;
 pub mod commands;
 pub mod shortcut;
 mod tray;
@@ -12,6 +13,7 @@ use aurion_core::Assistant;
 use contracts::{AssistantEvent, SettingsSnapshot};
 use safety::AuditLog;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
+use tauri_plugin_autostart::MacosLauncher;
 use voice::{CancelToken, CpalRecorder, SystemTts, WhisperCli};
 
 use crate::shortcut::{VoiceKey, VoiceKeys};
@@ -23,6 +25,10 @@ const RECOGNIZER_TIMEOUT: Duration = Duration::from_secs(30);
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_autostart::init(
+            MacosLauncher::LaunchAgent,
+            Some(vec![autostart::HIDDEN_FLAG]),
+        ))
         .manage(shortcut::ActiveShortcut::default())
         .invoke_handler(tauri::generate_handler![
             commands::submit_command,
@@ -33,6 +39,15 @@ pub fn run() {
         ])
         .setup(|app| {
             tray::setup(app)?;
+
+            // Started by Windows: stay in the tray. The summon key, tray click and
+            // push-to-talk all show the window as usual.
+            let args: Vec<String> = std::env::args().collect();
+            if autostart::started_hidden(&args) {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.hide();
+                }
+            }
 
             let data_dir = app.path().app_data_dir()?;
             let audit_path = data_dir.join("audit.jsonl");

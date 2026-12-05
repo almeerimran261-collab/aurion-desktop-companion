@@ -21,6 +21,7 @@ actions = { path = "../crates/actions" }
 voice = { path = "../crates/voice" }
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-global-shortcut = "2"
+tauri-plugin-autostart = "2"
 
 [dev-dependencies]
 tempfile = "3"

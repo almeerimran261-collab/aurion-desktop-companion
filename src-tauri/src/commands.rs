@@ -7,6 +7,7 @@ use aurion_core::Assistant;
 use contracts::{ActionResult, SettingsSnapshot, UserSettings};
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 
+use crate::autostart;
 use crate::shortcut;
 use crate::voice_runtime::VoiceRuntime;
 
@@ -47,7 +48,7 @@ pub fn get_settings(active: State<'_, ActiveSettings>) -> SettingsSnapshot {
 }
 
 /// Validate, apply and save new settings. Either everything happens or nothing does:
-/// a failure leaves the previous shortcut, file and allowlist in place.
+/// a failure leaves the previous shortcut, start-with-Windows entry, file and allowlist in place.
 #[tauri::command]
 pub fn save_settings(
     settings: UserSettings,
@@ -65,8 +66,24 @@ pub fn save_settings(
         shortcut::register(&app, &settings.shortcut, &settings.push_to_talk)?;
     }
 
+    // Autostart goes before the file write, so a failure here has nothing on disk to undo.
+    let previous_autostart = match autostart::apply(&app, settings.start_with_windows) {
+        Ok(previous) => previous,
+        Err(mut message) => {
+            if shortcut_changed {
+                if let Err(restore_error) = shortcut::restore(&app, &registered) {
+                    message = format!("{message} {restore_error}");
+                }
+            }
+            return Err(message);
+        }
+    };
+
     if let Err(err) = settings::save(&path.0, &settings) {
         let mut message = err.to_string();
+        if let Err(restore_error) = autostart::apply(&app, previous_autostart) {
+            message = format!("{message} {restore_error}");
+        }
         if shortcut_changed {
             // Undo to what was actually registered before, not to what the settings say.
             if let Err(restore_error) = shortcut::restore(&app, &registered) {

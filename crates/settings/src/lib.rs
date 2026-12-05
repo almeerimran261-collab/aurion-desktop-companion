@@ -59,6 +59,16 @@ pub fn validate(s: &UserSettings) -> Result<(), SettingsError> {
 /// app that moved never costs the user the rest of their settings.
 fn validate_structure(s: &UserSettings) -> Result<(), SettingsError> {
     validate_shortcut(&s.shortcut)?;
+    validate_shortcut(&s.push_to_talk)?;
+    let squash = |v: &str| {
+        v.chars()
+            .filter(|c| !c.is_whitespace())
+            .collect::<String>()
+            .to_lowercase()
+    };
+    if squash(&s.shortcut) == squash(&s.push_to_talk) {
+        return invalid("The push-to-talk shortcut must be different from the summon shortcut.");
+    }
     if s.apps.len() > MAX_ENTRIES || s.sites.len() > MAX_ENTRIES {
         return invalid(format!(
             "At most {MAX_ENTRIES} apps and {MAX_ENTRIES} sites are allowed."
@@ -88,6 +98,9 @@ fn validate_structure(s: &UserSettings) -> Result<(), SettingsError> {
 pub fn normalize(s: &UserSettings) -> UserSettings {
     UserSettings {
         shortcut: s.shortcut.trim().to_string(),
+        push_to_talk: s.push_to_talk.trim().to_string(),
+        speak_replies: s.speak_replies,
+        start_with_windows: s.start_with_windows,
         apps: s
             .apps
             .iter()

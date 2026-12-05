@@ -70,8 +70,12 @@ pub enum AssistantEvent {
     Finished { result: ActionResult },
 }
 
-/// Shortcut used when the user has not chosen one.
-pub const DEFAULT_SHORTCUT: &str = "Ctrl+Alt+Space";
+/// Shortcut used when the user has not chosen one (not Ctrl+Alt+Space, which the Claude
+/// desktop app uses).
+pub const DEFAULT_SHORTCUT: &str = "Ctrl+Alt+A";
+
+/// Push-to-talk shortcut used when the user has not chosen one.
+pub const DEFAULT_PUSH_TO_TALK: &str = "Ctrl+Alt+V";
 
 /// An app the user allows AURION to open: a name and the full path of its `.exe`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -97,6 +101,9 @@ pub struct UserSettings {
     pub shortcut: String,
     pub apps: Vec<AppEntry>,
     pub sites: Vec<SiteEntry>,
+    pub push_to_talk: String,
+    pub speak_replies: bool,
+    pub start_with_windows: bool,
 }
 
 impl Default for UserSettings {
@@ -105,6 +112,9 @@ impl Default for UserSettings {
             shortcut: DEFAULT_SHORTCUT.to_string(),
             apps: Vec::new(),
             sites: Vec::new(),
+            push_to_talk: DEFAULT_PUSH_TO_TALK.to_string(),
+            speak_replies: true,
+            start_with_windows: false,
         }
     }
 }

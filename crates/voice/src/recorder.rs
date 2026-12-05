@@ -69,19 +69,49 @@ const PRIVACY_HINT: &str =
     "Please check that microphone access is allowed in the Windows microphone privacy settings.";
 
 fn recording_error(what: &str, err: &cpal::Error) -> VoiceError {
+    VoiceError::Recording(error_message(what, err))
+}
+
+fn error_message(what: &str, err: &cpal::Error) -> String {
     let denied = err.kind() == cpal::ErrorKind::PermissionDenied;
     let lead = if denied {
         "Windows isn't letting me use the microphone."
     } else {
         what
     };
-    VoiceError::Recording(format!("{lead} {PRIVACY_HINT}"))
+    format!("{lead} {PRIVACY_HINT}")
+}
+
+/// Turns a finished session into the stop result: a stream error that was
+/// reported while recording wins over any partial audio.
+fn finish_session(buffer: SampleBuffer, error: Option<String>) -> Result<Recording, VoiceError> {
+    match error {
+        Some(message) => Err(VoiceError::Recording(message)),
+        None => Ok(buffer.into_recording()),
+    }
 }
 
 /// One recording session: the open stream (until released) and its audio.
 struct Active {
     stream: Option<Stream>,
     buffer: Arc<Mutex<SampleBuffer>>,
+    /// The first stream error reported while recording, in plain language.
+    error: Arc<Mutex<Option<String>>>,
+}
+
+/// Closes the microphone of the session that owns `buffer`, from another thread
+/// (a stream can't be dropped inside its own callback).
+fn release_stream_later(slot: Arc<Mutex<Option<Active>>>, buffer: Arc<Mutex<SampleBuffer>>) {
+    std::thread::spawn(move || {
+        let stream = {
+            let mut guard = lock(&slot);
+            match guard.as_mut() {
+                Some(active) if Arc::ptr_eq(&active.buffer, &buffer) => active.stream.take(),
+                _ => None,
+            }
+        };
+        drop(stream);
+    });
 }
 
 /// The real recorder, on the default input device.
@@ -101,12 +131,15 @@ impl CpalRecorder {
         device: &cpal::Device,
         config: cpal::StreamConfig,
         buffer: Arc<Mutex<SampleBuffer>>,
+        error: Arc<Mutex<Option<String>>>,
     ) -> Result<Stream, cpal::Error>
     where
         T: cpal::SizedSample,
         f32: cpal::FromSample<T>,
     {
         let slot = Arc::clone(&self.active);
+        let err_slot = Arc::clone(&slot);
+        let err_buffer = Arc::clone(&buffer);
         let released = Arc::new(AtomicBool::new(false));
         device.build_input_stream(
             config,
@@ -125,23 +158,25 @@ impl CpalRecorder {
                 // The cap is reached: close the microphone. The stream can't be
                 // dropped from inside its own callback, so another thread does it.
                 if full && !released.swap(true, Ordering::SeqCst) {
-                    let slot = Arc::clone(&slot);
-                    let buffer = Arc::clone(&buffer);
-                    std::thread::spawn(move || {
-                        let stream = {
-                            let mut guard = lock(&slot);
-                            match guard.as_mut() {
-                                Some(active) if Arc::ptr_eq(&active.buffer, &buffer) => {
-                                    active.stream.take()
-                                }
-                                _ => None,
-                            }
-                        };
-                        drop(stream);
-                    });
+                    release_stream_later(Arc::clone(&slot), Arc::clone(&buffer));
                 }
             },
-            |_err: cpal::Error| {},
+            move |err: cpal::Error| {
+                // Keep the first error; the microphone is released right away and
+                // `stop` reports the failure instead of partial audio.
+                let first = {
+                    let mut guard = lock(&error);
+                    if guard.is_none() {
+                        *guard = Some(error_message("The microphone stopped working.", &err));
+                        true
+                    } else {
+                        false
+                    }
+                };
+                if first {
+                    release_stream_later(Arc::clone(&err_slot), Arc::clone(&err_buffer));
+                }
+            },
             None,
         )
     }
@@ -186,10 +221,17 @@ impl Recorder for CpalRecorder {
             MAX_RECORDING_SECONDS,
         )));
 
+        let error = Arc::new(Mutex::new(None));
         let built = match format {
-            SampleFormat::F32 => self.build_stream::<f32>(&device, config, Arc::clone(&buffer)),
-            SampleFormat::I16 => self.build_stream::<i16>(&device, config, Arc::clone(&buffer)),
-            SampleFormat::U16 => self.build_stream::<u16>(&device, config, Arc::clone(&buffer)),
+            SampleFormat::F32 => {
+                self.build_stream::<f32>(&device, config, Arc::clone(&buffer), Arc::clone(&error))
+            }
+            SampleFormat::I16 => {
+                self.build_stream::<i16>(&device, config, Arc::clone(&buffer), Arc::clone(&error))
+            }
+            SampleFormat::U16 => {
+                self.build_stream::<u16>(&device, config, Arc::clone(&buffer), Arc::clone(&error))
+            }
             _ => {
                 return Err(VoiceError::Recording(
                     "This microphone uses an audio format I can't record from.".into(),
@@ -204,6 +246,7 @@ impl Recorder for CpalRecorder {
         *active = Some(Active {
             stream: Some(stream),
             buffer,
+            error,
         });
         Ok(())
     }
@@ -212,12 +255,18 @@ impl Recorder for CpalRecorder {
         let session = lock(&self.active).take().ok_or_else(|| {
             VoiceError::Recording("I wasn't recording, so there is nothing to stop.".into())
         })?;
-        let Active { stream, buffer } = session;
+        let Active {
+            stream,
+            buffer,
+            error,
+        } = session;
         // Release the microphone before touching the audio.
         drop(stream);
         let mut guard = lock(&buffer);
         let empty = SampleBuffer::new(1, 1, 0);
-        Ok(std::mem::replace(&mut *guard, empty).into_recording())
+        let audio = std::mem::replace(&mut *guard, empty);
+        let error = lock(&error).take();
+        finish_session(audio, error)
     }
 
     fn cancel(&self) {
@@ -280,5 +329,24 @@ mod tests {
         let recording = buffer.into_recording();
         assert_eq!(recording.samples.len(), 10);
         assert!(recording.samples.iter().all(|s| *s == 1.0));
+    }
+
+    #[test]
+    fn finish_session_without_error_returns_the_audio() {
+        let mut buffer = SampleBuffer::new(10, 1, 1);
+        buffer.push(&[0.5, 0.5]);
+        let recording = finish_session(buffer, None).unwrap();
+        assert_eq!(recording.samples.len(), 2);
+    }
+
+    #[test]
+    fn finish_session_with_error_discards_audio_and_reports_it() {
+        let mut buffer = SampleBuffer::new(10, 1, 1);
+        buffer.push(&[0.5, 0.5]);
+        let result = finish_session(buffer, Some("The microphone stopped working.".into()));
+        match result {
+            Err(VoiceError::Recording(message)) => assert!(message.contains("stopped working")),
+            _ => panic!("expected a recording error"),
+        }
     }
 }

@@ -482,3 +482,57 @@ fn modifier_spellings_the_parser_understands_are_accepted() {
         assert!(validate(&with_shortcut(s)).is_ok(), "{s}");
     }
 }
+
+// ---------- upgrade: a saved summon key equal to the new push-to-talk default ----------
+
+#[test]
+fn saved_summon_key_equal_to_push_to_talk_keeps_apps_and_sites() {
+    let dir = TempDir::new().unwrap();
+    let path = settings_path(&dir);
+    let exe = exe_in(&dir, "tool.exe");
+    let file = serde_json::json!({
+        "shortcut": "Ctrl+Alt+V",
+        "apps": [{ "name": "tool", "path": exe }],
+        "sites": [{ "name": "docs", "url": "https://docs.rs" }],
+    });
+    fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+
+    let snap = load(&path);
+
+    assert_eq!(snap.settings.shortcut, "Ctrl+Alt+V");
+    assert_eq!(snap.settings.push_to_talk, "Ctrl+Alt+B");
+    assert_eq!(snap.settings.apps, vec![app("tool", &exe)]);
+    assert_eq!(snap.settings.sites, vec![site("docs", "https://docs.rs")]);
+    let warning = snap.warning.expect("the change is reported");
+    assert!(
+        warning.contains("push-to-talk") && warning.contains("Ctrl+Alt+B"),
+        "{warning}"
+    );
+    assert!(!bad_copy(&path).exists(), "the file is not set aside");
+    // Saving still insists on two different keys.
+    assert!(validate(&UserSettings {
+        shortcut: "Ctrl+Alt+V".into(),
+        push_to_talk: "Ctrl+Alt+V".into(),
+        ..UserSettings::default()
+    })
+    .is_err());
+}
+
+#[test]
+fn replacement_push_to_talk_skips_a_summon_key_that_equals_the_first_choice() {
+    let dir = TempDir::new().unwrap();
+    let path = settings_path(&dir);
+    fs::write(
+        &path,
+        br#"{"shortcut":"ctrl + alt + v","push_to_talk":"Ctrl+Alt+V"}"#,
+    )
+    .unwrap();
+    assert_eq!(load(&path).settings.push_to_talk, "Ctrl+Alt+B");
+
+    fs::write(
+        &path,
+        br#"{"shortcut":"Ctrl+Alt+B","push_to_talk":"Ctrl+Alt+B"}"#,
+    )
+    .unwrap();
+    assert_eq!(load(&path).settings.push_to_talk, "Ctrl+Alt+V");
+}

@@ -298,7 +298,7 @@ Failure modes the spec implies but a casual test list would miss, most likely fi
 - Modify: `src-tauri/tauri.conf.json` (`bundle.targets` to `["nsis"]`), `README.md` (a "Build an installer" section)
 
 **Interfaces:**
-- Produces: `pnpm.cmd -C ui tauri build` creates an NSIS installer under `src-tauri/target/release/bundle/nsis/`. Whisper and the model are **not** bundled (downloaded by Task 9's script); the README says so.
+- Produces: `pnpm.cmd -C ui tauri build` creates an NSIS installer under `target/release/bundle/nsis/`. Whisper and the model are **not** bundled (downloaded by Task 9's script); the README says so.
 - **The bundler downloads NSIS the first time; a person runs this task's build or explicitly approves it.**
 
 - [ ] **Step 1: Set** `bundle.targets` to `["nsis"]`; run `cargo test --workspace` to confirm nothing else changed.

@@ -60,7 +60,7 @@ From `D:\destop_buddy`, run:
 pnpm.cmd -C ui tauri build
 ```
 
-The installer appears in `src-tauri/target/release/bundle/nsis/`.
+The installer appears in `target/release/bundle/nsis/`.
 
 - The first build downloads NSIS, so you need internet, and it takes a while.
 - Whisper and the speech model are **not** bundled. After installing, run `tools\fetch-whisper.ps1` (see `tools/README.md`) to get them.

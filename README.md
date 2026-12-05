@@ -25,14 +25,15 @@ Type a command such as `open github`, `open notepad` or `open folder D:\work`, a
 3. A banner reads "Microphone is on. Release the key to send." It appears when you press the key and stays until the result is ready, so it is also visible while AURION works out what you said, after the microphone has already stopped. Recording stops when you release the key, or after 30 seconds.
 4. AURION runs your words through the same router and safety checks as typed text, then speaks the result. Only voice commands are answered aloud; typed commands stay silent. Turn spoken replies off in **Settings**.
 5. `Esc` or the **Cancel** button stops recording, recognition and speech. Typing or saying the word "cancel" only resets the display to Idle; it does not stop a recording or recognition that is already in progress.
-6. Hiding the window while recording (the close button, minimizing it, clicking the tray icon, or pressing the summon key) stops the microphone and throws the audio away.
+6. Hiding the window while recording (the close button, minimizing it, clicking the tray icon, or pressing the summon key when it hides the window) stops the microphone and throws the audio away.
 
 **Settings** also has a "Start AURION when I sign in to Windows" option; AURION then starts hidden in the tray.
 
 ### Privacy
 
-- The microphone is on only while you hold the push-to-talk key and the window is shown, for at most 30 seconds (a safety timer stops it at 31 seconds even if a key release is lost). Cancelling (Esc), closing or minimizing the window, clicking the tray icon, or pressing the summon key turns it off at once. It is never on in the background.
-- Audio is never kept. The recording goes to a temporary file that is deleted when recognition finishes, fails or is cancelled.
+- The microphone is on only while you hold the push-to-talk key and the window is shown, for at most 30 seconds (a safety timer stops it at 31 seconds even if a key release is lost). Cancelling (Esc), closing or minimizing the window, or clicking the tray icon turns it off at once, and so does the summon key when it hides the window. It is never on in the background.
+- Audio is never kept. The recording goes to a temporary file that is deleted when recognition finishes, fails or is cancelled. Any leftover from a crash or forced quit is deleted the next time AURION starts.
+- Speech recognition can occasionally mishear or invent short phrases on noise. Anything it hears still goes through the same safety checks and is recorded in the audit log.
 - The audit log records only the recognised text, never audio.
 - Nothing leaves your computer: no audio and no text is sent anywhere. Recognition is done by whisper.cpp, a separate offline program.
 
@@ -42,7 +43,7 @@ Type a command such as `open github`, `open notepad` or `open folder D:\work`, a
 - **"Windows isn't letting me use the microphone.":** open Windows Settings > Privacy & security > Microphone, turn on microphone access and allow desktop apps to use it.
 - **"Speech recognition isn't set up yet. Run tools\fetch-whisper.ps1 to download it.":** run the script (see [tools/README.md](tools/README.md)).
 - **Push-to-talk key already in use by another program:** AURION says so on save or at start-up. The summon key still works. Choose another push-to-talk key in Settings.
-- **"I didn't hear anything.":** nothing was recorded or understood. Hold the key a little longer, speak closer to the microphone, and check the right microphone is the Windows default.
+- **"I didn't hear anything.":** nothing was recorded or understood. Hold the key a little longer, speak closer to the microphone, and check the right microphone is the Windows default. Very short or empty results, and common phrases the recognizer invents on silence such as "thank you", are treated the same way.
 
 ### Adding your own apps and sites
 

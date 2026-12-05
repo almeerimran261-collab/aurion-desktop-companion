@@ -20,7 +20,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/); versions follow 
 - New `settings` crate (load, validate, save, merge into the allowlist).
 
 ### Changed
-- The default summon shortcut is now `Ctrl+Alt+A` (was `Ctrl+Alt+Space`, which clashes with another app).
+- The default summon shortcut is now `Ctrl+Alt+A` (was `Ctrl+Alt+Space`, which clashes with another app). Only the default changed: if you saved settings in Milestone 2 you keep your saved `Ctrl+Alt+Space`; change it in Settings if it clashes with the Claude desktop app.
 - Commands rejected because AURION is busy are now recorded in the audit log.
 - `open` crate pinned to `>=5.4.5`; the UI test script no longer passes with zero tests.
 

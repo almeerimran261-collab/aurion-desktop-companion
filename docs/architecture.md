@@ -43,7 +43,12 @@ push-to-talk key pressed
 key released
   -> samples written to a temp WAV (the only copy of the audio)
   -> SttEngine runs whisper-cli (fixed arguments, fixed model path, offline)
-  -> temp WAV deleted (also on error and cancel)
+  -> temp WAV deleted (also on error and cancel); at quit, VoiceRuntime::shutdown waits up to
+     2 s for the recognizer to be killed and the WAV removed; at start-up, any aurion-voice-*.wav
+     in the temp folder older than 2 minutes is deleted (sweep_stale_recordings), the net for a
+     crash or forced quit
+  -> transcript cleaned (edge punctuation trimmed; silence-like junk such as "thank you" is
+     treated as heard nothing)
   -> transcript
   -> state Processing: router::parse -> safety::validate -> actions::execute
   -> audit log (the transcript text only; a listen that failed before any text, such as

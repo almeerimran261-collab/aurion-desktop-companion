@@ -104,3 +104,20 @@ fn missing_model_gives_not_set_up() {
         .unwrap_err();
     assert!(matches!(err, VoiceError::NotSetUp(_)));
 }
+
+#[test]
+fn already_cancelled_token_never_starts_the_recognizer() {
+    // The "exe" is a plain text file: starting it would fail with a different error.
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("not-a-program.exe");
+    std::fs::write(&exe, b"not a program").unwrap();
+    let model = dir.path().join("model.bin");
+    std::fs::write(&model, b"d").unwrap();
+    let w = WhisperCli::new(exe, model, Duration::from_secs(5));
+    let token = CancelToken::new();
+    token.cancel();
+    let err = w
+        .transcribe(&wav(dir.path(), "speech.wav"), &token)
+        .unwrap_err();
+    assert!(matches!(err, VoiceError::Cancelled), "got {err:?}");
+}

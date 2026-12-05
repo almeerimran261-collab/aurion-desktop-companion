@@ -81,8 +81,19 @@ impl SttEngine for WhisperCli {
         if !self.exe.is_file() || !self.model.is_file() {
             return Err(not_set_up());
         }
+        if cancel.is_cancelled() {
+            return Err(VoiceError::Cancelled);
+        }
         // No shell, and only fixed flags: the paths are passed as single arguments.
-        let mut child = Command::new(&self.exe)
+        let mut command = Command::new(&self.exe);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            // Don't flash a console window over the user's screen.
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
+        let mut child = command
             .arg("-m")
             .arg(&self.model)
             .arg("-f")

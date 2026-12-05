@@ -8,7 +8,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/); versions follow 
 - Milestone 3: voice. Hold the push-to-talk key (default `Ctrl+Alt+V`), speak, release, and AURION runs what you said through the same router and safety checks as typed text.
 - New `voice` crate: microphone recording (30 second cap), offline speech recognition through a separate `whisper-cli` program, and text to speech, each behind a small interface so they can be replaced or faked in tests.
 - `Listening` and `Speaking` states are now used: Listening while the key is held, Speaking while a reply is read aloud. Esc or the Cancel button stops recording, recognition and speech. (Typing or saying the word "cancel" only resets the display to Idle; it does not stop a recording or recognition already in progress.)
-- A "Microphone is on. Release the key to send." indicator, shown from key press until the result is ready (recognition included). The window is shown whenever recording starts, and hiding or closing the window while recording stops the microphone.
+- A "Microphone is on. Release the key to send." indicator, shown from key press until the result is ready (recognition included). The window is shown whenever recording starts, and hiding, closing or minimizing the window (or using the tray icon or summon key to hide it) while recording stops the microphone.
 - Spoken replies for voice commands (typed commands stay silent). Settings has a push-to-talk key field and a "Speak replies aloud" switch.
 - Settings option "Start AURION when I sign in to Windows" (starts hidden in the tray).
 - NSIS installer target (`pnpm.cmd -C ui tauri build`) and a smoke test checklist in the README.

@@ -38,8 +38,8 @@ Voice text is untrusted input, exactly like typed text: it goes through the same
 ```
 push-to-talk key pressed
   -> window shown, state Listening, mic indicator on
-  -> Recorder records (stops on key release, on cancel, when the window is hidden
-     or closed, or at the 30 s cap; a watchdog releases the key by itself after 31 s)
+  -> Recorder records (stops on key release, on cancel, when the window is hidden,
+     closed or minimized, or at the 30 s cap; a watchdog releases the key by itself after 31 s)
 key released
   -> samples written to a temp WAV (the only copy of the audio)
   -> SttEngine runs whisper-cli (fixed arguments, fixed model path, offline)
@@ -54,9 +54,13 @@ key released
 cancel (Esc or the Cancel button; VoiceRuntime::on_cancel)
   -> stops Recorder, SttEngine and TtsEngine, deletes any temp WAV, state Idle
 
-window hidden or closed while recording (Esc when idle, summon key, tray, close button)
-  -> VoiceRuntime::on_window_hidden does the same cancel; if nothing is recording it
-     does nothing, so recognition and speech carry on
+window hidden or minimized while recording (close button, minimize, tray click, summon key)
+  -> every hide goes through window::hide_main, which calls VoiceRuntime::on_window_hidden
+     first (minimize calls it from the window event handler); it does the same cancel, and
+     if nothing is recording it does nothing, so recognition and speech carry on
+  -> on_press also re-checks that the window is visible right after the microphone opens,
+     so a hide that slipped in before the recording started cannot leave it on
+  (Tauri call sites are checked by inspection and the acceptance run, not unit tests.)
 ```
 
 The typed or spoken word "cancel" is an `Intent::Cancel` and only moves the state machine to Idle. It does not stop a recording or recognition in progress (a spoken "cancel" can only arrive after recording ended).

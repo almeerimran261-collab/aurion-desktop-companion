@@ -125,6 +125,7 @@ dependencies = [
  "actions",
  "aurion-core",
  "contracts",
+ "llm",
  "safety",
  "settings",
  "tauri",

@@ -7,11 +7,13 @@ pub mod window;
 
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 use actions::WindowsAdapter;
-use aurion_core::Assistant;
+use aurion_core::{Assistant, KnownFolders, CONFIRM_TIMEOUT};
 use contracts::{AssistantEvent, SettingsSnapshot};
+use llm::{CredentialStore, Groq};
 use safety::AuditLog;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 use tauri_plugin_autostart::MacosLauncher;
@@ -43,7 +45,12 @@ pub fn run() {
             commands::cancel,
             commands::get_settings,
             commands::save_settings,
-            commands::hide_window
+            commands::hide_window,
+            commands::answer_confirmation,
+            commands::clear_chat,
+            commands::has_api_key,
+            commands::set_api_key,
+            commands::delete_api_key
         ])
         .setup(|app| {
             tray::setup(app)?;
@@ -53,8 +60,8 @@ pub fn run() {
             let args: Vec<String> = std::env::args().collect();
             if autostart::started_hidden(&args) {
                 if let Some(window) = app.get_webview_window("main") {
-                    // Not window::hide_main: the voice runtime does not exist yet and
-                    // nothing is recording.
+                    // Not window::hide_main: neither the voice runtime nor the assistant
+                    // exists yet, so nothing is recording and nothing has been asked.
                     let _ = window.hide();
                 }
             }
@@ -75,12 +82,20 @@ pub fn run() {
             let mut snapshot = settings::load(&settings_path);
 
             let handle = app.handle().clone();
+            // One store, so the provider reads what the key commands save.
+            let secrets = Arc::new(CredentialStore);
+            let window_handle = app.handle().clone();
             let mut assistant = Assistant::new(
                 settings::build_config(&snapshot.settings),
                 Box::new(WindowsAdapter),
                 AuditLog::new(audit_path),
-                Box::new(move |event| send_event(&handle, &event)),
-            );
+                Box::new(move |event| {
+                    expire_question_later(&handle, &event);
+                    send_event(&handle, &event);
+                }),
+            )
+            .with_cloud(Box::new(Groq::new(secrets.clone())), KnownFolders::system())
+            .with_window_visible(Box::new(move || window::is_seen(&window_handle)));
             match SystemTts::new() {
                 Ok(tts) => assistant = assistant.with_speaker(Box::new(tts)),
                 Err(err) => add_warning(
@@ -89,6 +104,7 @@ pub fn run() {
                 ),
             }
             assistant.set_speak_replies(snapshot.settings.speak_replies);
+            assistant.set_cloud_enabled(snapshot.settings.cloud_enabled);
             let assistant = Arc::new(assistant);
 
             let show_handle = app.handle().clone();
@@ -110,6 +126,7 @@ pub fn run() {
             spawn_voice_thread(app.handle().clone(), Arc::clone(&runtime), key_events)?;
 
             app.manage(assistant);
+            app.manage(commands::Secrets(secrets));
             app.manage(runtime);
             app.manage(VoiceKeys(keys));
 
@@ -135,7 +152,7 @@ pub fn run() {
                 }
                 // Minimizing (the button, Win+D) hides the window just as well.
                 WindowEvent::Resized(_) if window.is_minimized().unwrap_or(false) => {
-                    window::stop_mic(window.app_handle());
+                    window::minimized(window.app_handle());
                 }
                 _ => {}
             }
@@ -193,6 +210,38 @@ fn show_window(app: &AppHandle) {
     }
 }
 
+/// A question does not stay open for ever: after `CONFIRM_TIMEOUT` it is dropped, unless it
+/// was already settled.
+fn expire_question_later(app: &AppHandle, event: &AssistantEvent) {
+    let app = app.clone();
+    expire_later(event, CONFIRM_TIMEOUT, move |id| {
+        if let Some(assistant) = app.try_state::<Arc<Assistant>>() {
+            assistant.expire(id);
+        }
+    });
+}
+
+/// If `event` asks a question, call `expire` with its id after `after`, on a new thread.
+/// If no thread can be started, a late Yes is still refused by the assistant.
+fn expire_later(
+    event: &AssistantEvent,
+    after: Duration,
+    expire: impl FnOnce(u32) + Send + 'static,
+) -> Option<JoinHandle<()>> {
+    let AssistantEvent::ConfirmRequested { confirmation } = event else {
+        return None;
+    };
+    let id = confirmation.id;
+    std::thread::Builder::new()
+        .name("aurion-confirm-timeout".into())
+        .spawn(move || {
+            std::thread::sleep(after);
+            expire(id);
+        })
+        .map_err(|err| eprintln!("aurion: could not time the question: {err}"))
+        .ok()
+}
+
 fn send_event(app: &AppHandle, event: &AssistantEvent) {
     if let Err(err) = app.emit(commands::EVENT_NAME, event) {
         eprintln!("aurion: could not send event to the UI: {err}");
@@ -204,4 +253,45 @@ fn add_warning(snapshot: &mut SettingsSnapshot, message: String) {
         Some(existing) => format!("{existing} {message}"),
         None => message,
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    use contracts::{AssistantEvent, AssistantState, Confirmation};
+
+    use super::expire_later;
+
+    #[test]
+    fn a_question_is_expired_by_its_id_after_the_delay() {
+        let (tx, rx) = mpsc::channel();
+        let asked = AssistantEvent::ConfirmRequested {
+            confirmation: Confirmation {
+                id: 7,
+                question: "Open this website?".into(),
+                detail: "https://github.com/".into(),
+            },
+        };
+        let delay = Duration::from_millis(50);
+        let started = Instant::now();
+
+        let timer = expire_later(&asked, delay, move |id| tx.send(id).unwrap());
+
+        assert!(timer.is_some());
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok(7));
+        assert!(started.elapsed() >= delay);
+    }
+
+    #[test]
+    fn other_events_start_no_timer() {
+        let event = AssistantEvent::StateChanged {
+            state: AssistantState::Confirming,
+        };
+
+        let timer = expire_later(&event, Duration::ZERO, |_| panic!("nothing to expire"));
+
+        assert!(timer.is_none());
+    }
 }

@@ -19,6 +19,7 @@ aurion-core = { path = "../crates/core" }
 safety = { path = "../crates/safety" }
 actions = { path = "../crates/actions" }
 voice = { path = "../crates/voice" }
+llm = { path = "../crates/llm" }
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-autostart = "2"

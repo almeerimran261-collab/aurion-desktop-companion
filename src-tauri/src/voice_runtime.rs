@@ -193,7 +193,7 @@ impl VoiceRuntime {
     }
 
     /// The main window is being hidden or minimized (every path goes through
-    /// `window::hide_main` or the minimize handler). The microphone must never stay on
+    /// `window::hide_main` or `window::minimized`). The microphone must never stay on
     /// behind a window nobody can see, so a recording in progress is cancelled exactly like
     /// `on_cancel`. Recognition and speech do not use the microphone and carry on.
     /// Returns true when it cancelled a recording.

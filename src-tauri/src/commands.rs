@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use aurion_core::Assistant;
 use contracts::{ActionResult, SettingsSnapshot, UserSettings};
+use llm::SecretStore;
 use tauri::{AppHandle, Manager, State};
 
 use crate::autostart;
@@ -16,6 +17,10 @@ pub struct SettingsPath(pub PathBuf);
 
 /// The settings currently in force (and any startup warning).
 pub struct ActiveSettings(pub Mutex<SettingsSnapshot>);
+
+/// Where the cloud model's API key is kept; the same store the provider reads. No command
+/// returns the key.
+pub struct Secrets(pub Arc<dyn SecretStore>);
 
 /// Name of the event that carries `contracts::AssistantEvent` to the UI.
 /// Must match `EVENT_NAME` in `ui/src/tauriApi.ts`.
@@ -31,6 +36,57 @@ pub async fn submit_command(
     tauri::async_runtime::spawn_blocking(move || assistant.submit(&text))
         .await
         .map_err(|err| err.to_string())
+}
+
+/// Answer the open question `id`. Yes runs the action, so it runs on a blocking thread.
+#[tauri::command]
+pub async fn answer_confirmation(
+    id: u32,
+    yes: bool,
+    assistant: State<'_, Arc<Assistant>>,
+) -> Result<ActionResult, String> {
+    let assistant = Arc::clone(&assistant);
+    tauri::async_runtime::spawn_blocking(move || {
+        if yes {
+            assistant.confirm(id)
+        } else {
+            assistant.decline(id)
+        }
+    })
+    .await
+    .map_err(|err| err.to_string())
+}
+
+/// Forget the conversation with the cloud model.
+#[tauri::command]
+pub fn clear_chat(assistant: State<'_, Arc<Assistant>>) {
+    assistant.clear_chat();
+}
+
+/// Whether an API key is saved. An unreadable store counts as no key.
+#[tauri::command]
+pub fn has_api_key(secrets: State<'_, Secrets>) -> bool {
+    has_key(secrets.0.as_ref())
+}
+
+/// Save a pasted API key, replacing any earlier one.
+#[tauri::command]
+pub fn set_api_key(key: String, secrets: State<'_, Secrets>) -> Result<(), String> {
+    save_key(secrets.0.as_ref(), &key)
+}
+
+/// Delete the saved API key. Deleting when there is none succeeds.
+#[tauri::command]
+pub fn delete_api_key(secrets: State<'_, Secrets>) -> Result<(), String> {
+    secrets.0.delete()
+}
+
+fn has_key(store: &dyn SecretStore) -> bool {
+    matches!(store.get(), Ok(Some(_)))
+}
+
+fn save_key(store: &dyn SecretStore, raw: &str) -> Result<(), String> {
+    store.set(&llm::clean_key(raw)?)
 }
 
 /// Stop whatever the assistant is doing and return to Idle: closes the microphone, throws the
@@ -95,6 +151,7 @@ pub fn save_settings(
 
     assistant.set_config(settings::build_config(&settings));
     assistant.set_speak_replies(settings.speak_replies);
+    assistant.set_cloud_enabled(settings.cloud_enabled);
     *lock(&active.0) = SettingsSnapshot {
         settings,
         warning: None,
@@ -112,4 +169,34 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use llm::testing::MemoryStore;
+    use llm::SecretStore;
+
+    use super::{has_key, save_key};
+
+    #[test]
+    fn a_pasted_key_is_trimmed_before_it_is_saved() {
+        let store = MemoryStore::default();
+        assert!(!has_key(&store));
+
+        assert_eq!(save_key(&store, "  gsk_test_value\r\n"), Ok(()));
+
+        assert!(has_key(&store));
+        assert_eq!(store.get(), Ok(Some("gsk_test_value".to_string())));
+    }
+
+    #[test]
+    fn a_bad_key_is_not_saved_and_not_repeated_in_the_error() {
+        let store = MemoryStore::default();
+        save_key(&store, "gsk_old").unwrap();
+
+        let error = save_key(&store, "not a key").unwrap_err();
+
+        assert!(!error.contains("not a key"), "{error}");
+        assert_eq!(store.get(), Ok(Some("gsk_old".to_string())));
+    }
 }

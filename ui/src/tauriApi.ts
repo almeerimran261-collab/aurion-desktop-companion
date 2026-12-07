@@ -18,6 +18,29 @@ export function cancel(): Promise<void> {
   return invoke<void>("cancel");
 }
 
+/** Answer the open question `id` with Yes or No. */
+export function answerConfirmation(id: number, yes: boolean): Promise<ActionResult> {
+  return invoke<ActionResult>("answer_confirmation", { id, yes });
+}
+
+/** Forget the conversation with the cloud model. */
+export function clearChat(): Promise<void> {
+  return invoke<void>("clear_chat");
+}
+
+/** Whether an API key is saved. The key itself is never sent to the UI. */
+export function hasApiKey(): Promise<boolean> {
+  return invoke<boolean>("has_api_key");
+}
+
+export function setApiKey(key: string): Promise<void> {
+  return invoke<void>("set_api_key", { key });
+}
+
+export function deleteApiKey(): Promise<void> {
+  return invoke<void>("delete_api_key");
+}
+
 /** Subscribe to backend events. Resolves to an unsubscribe function. */
 export function onAssistantEvent(
   callback: (event: AssistantEvent) => void,

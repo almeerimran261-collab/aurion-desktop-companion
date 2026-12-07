@@ -32,7 +32,9 @@ pub type EventSink = Box<dyn Fn(AssistantEvent) + Send + Sync>;
 /// command started after the cancel.
 ///
 /// `pending` is the open question while (and only while) the state is `Confirming`: every
-/// way out of `Confirming` takes it under the same lock.
+/// way out of `Confirming` takes it under the same lock. Settling a question (Yes, No, a
+/// drop) does not bump the generation, so once the suggesting command has asked, it must
+/// make no further `transition_if_owner` call: it would still look like the owner.
 pub(crate) struct Inner {
     pub(crate) machine: StateMachine,
     pub(crate) generation: u64,

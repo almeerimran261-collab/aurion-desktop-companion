@@ -18,6 +18,7 @@ use voice::{TtsEngine, VoiceError};
 
 const NOT_UNDERSTOOD: &str = "I didn't understand that. Try \"open notepad\", \"open folder D:\\work\" or \"go to github.com\".";
 const DROPPED: &str = "Cancelled, so I ignored Groq's reply.";
+const CLOUD_OFF: &str = "Cloud use was turned off, so I ignored Groq's reply.";
 
 #[derive(Clone, Default)]
 struct MockOs {
@@ -867,25 +868,65 @@ fn history_is_capped_cleared_and_skips_built_ins() {
 
 #[test]
 fn a_chat_cleared_while_waiting_does_not_keep_that_exchange() {
-    for clear in [
-        (|a: &Assistant| a.clear_chat()) as fn(&Assistant),
-        |a: &Assistant| {
-            a.set_cloud_enabled(false);
-            a.set_cloud_enabled(true);
-        },
-    ] {
-        let (provider, gate) = FakeProvider::gated(answers(&["one", "two"]));
-        let f = fixture_with(provider);
-        let first = spawn_submit(&f, "first");
-        gate.wait_started();
+    // Turning cloud use off while waiting is covered by
+    // `a_reply_after_cloud_off_is_dropped`: that reply is not even shown.
+    let (provider, gate) = FakeProvider::gated(answers(&["one", "two"]));
+    let f = fixture_with(provider);
+    let first = spawn_submit(&f, "first");
+    gate.wait_started();
 
-        clear(&f.assistant);
-        gate.release();
+    f.assistant.clear_chat();
+    gate.release();
 
-        assert_eq!(first.join().unwrap(), answered("one"));
-        gate.release();
-        f.assistant.submit("second");
-        assert!(last_history(&f.provider).is_empty());
+    assert_eq!(first.join().unwrap(), answered("one"));
+    gate.release();
+    f.assistant.submit("second");
+    assert!(last_history(&f.provider).is_empty());
+}
+
+#[test]
+fn a_reply_after_cloud_off_is_dropped() {
+    let replies = [
+        answer("LATE-ANSWER"),
+        suggestion(ReplyKind::OpenApp, "notepad"),
+        Err(LlmError::Timeout),
+    ];
+    for late in replies {
+        for back_on in [false, true] {
+            let name = format!("{late:?} back_on={back_on}");
+            let (provider, gate) = FakeProvider::gated(vec![late.clone(), answer("next")]);
+            let f = fixture_with(provider);
+            f.assistant.start_listening().unwrap();
+            let first = {
+                let a = Arc::clone(&f.assistant);
+                std::thread::spawn(move || a.submit_voice(VAGUE))
+            };
+            gate.wait_started();
+
+            f.assistant.set_cloud_enabled(false);
+            if back_on {
+                f.assistant.set_cloud_enabled(true);
+            }
+            gate.release();
+
+            assert_eq!(first.join().unwrap(), failed(CLOUD_OFF), "{name}");
+            assert!(questions(&f.events).is_empty(), "{name}");
+            assert_eq!(finished(&f.events), [failed(CLOUD_OFF)], "{name}");
+            assert_eq!(f.assistant.state(), AssistantState::Idle, "{name}");
+            assert!(f.tts.spoken().is_empty(), "{name}");
+            assert!(os_calls(&f).is_empty(), "{name}");
+            let lines = audit_lines(&f.audit_path);
+            assert_eq!(lines.len(), 1, "{name}");
+            assert_eq!(lines[0]["decision"], "dropped", "{name}");
+            assert_eq!(lines[0]["outcome"]["reason"], CLOUD_OFF, "{name}");
+            let text = std::fs::read_to_string(&f.audit_path).unwrap();
+            assert!(!text.contains("LATE-ANSWER"), "{name}");
+
+            f.assistant.set_cloud_enabled(true);
+            gate.release();
+            assert_eq!(f.assistant.submit("next"), answered("next"), "{name}");
+            assert!(last_history(&f.provider).is_empty(), "{name}");
+        }
     }
 }
 

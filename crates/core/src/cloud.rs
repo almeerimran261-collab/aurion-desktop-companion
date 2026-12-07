@@ -10,7 +10,7 @@
 //! after validating again. Every other way out of `Confirming` drops it.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -30,6 +30,7 @@ pub const CONFIRM_TIMEOUT: Duration = Duration::from_secs(60);
 
 const ANSWERED_MESSAGE: &str = "Answered.";
 const DROPPED_MESSAGE: &str = "Cancelled, so I ignored Groq's reply.";
+const CLOUD_OFF_MESSAGE: &str = "Cloud use was turned off, so I ignored Groq's reply.";
 const NO_LONGER_OPEN_MESSAGE: &str = "That question is no longer open.";
 const CHANGED_MESSAGE: &str = "That changed since I asked, so I didn't run it.";
 const HIDDEN_MESSAGE: &str = "I dropped a suggestion because the window was hidden.";
@@ -44,7 +45,17 @@ pub(crate) struct Cloud {
     provider: Box<dyn LlmProvider>,
     folders: KnownFolders,
     enabled: AtomicBool,
+    /// Bumped by every `set_cloud_enabled(false)`, so a reply asked for before cloud use was
+    /// turned off is dropped even if it was turned on again meanwhile.
+    switched_off: AtomicU64,
     history: Mutex<History>,
+}
+
+/// Why a validated suggestion was not asked.
+enum NotAsked {
+    Cancelled,
+    CloudOff,
+    OutOfIds,
 }
 
 #[derive(Default)]
@@ -81,6 +92,16 @@ struct Command<'a> {
 }
 
 impl Cloud {
+    /// A mark to pass to `still_on` later.
+    fn on_mark(&self) -> u64 {
+        self.switched_off.load(Ordering::SeqCst)
+    }
+
+    /// Whether cloud use is on and has not been turned off since `mark` was taken.
+    fn still_on(&self, mark: u64) -> bool {
+        self.enabled.load(Ordering::SeqCst) && self.switched_off.load(Ordering::SeqCst) == mark
+    }
+
     fn history(&self) -> MutexGuard<'_, History> {
         self.history.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -110,6 +131,7 @@ impl Assistant {
             provider,
             folders,
             enabled: AtomicBool::new(false),
+            switched_off: AtomicU64::new(0),
             history: Mutex::default(),
         });
         self
@@ -138,6 +160,8 @@ impl Assistant {
         if on {
             return;
         }
+        // Before the question is dropped: a suggestion checks this under the state lock.
+        cloud.switched_off.fetch_add(1, Ordering::SeqCst);
         let dropped = self.lock().drop_question();
         if let Some((pending, change)) = dropped {
             self.stop_speech();
@@ -182,8 +206,11 @@ impl Assistant {
                 no_longer_open
             }
             // `pending` exists only while `Confirming`, which can always begin processing.
+            // If it ever fails, leave `Confirming` anyway so it is not stranded.
             Some(Ok((pending, None, _))) => {
+                let change = self.lock_step(StateInput::Cancel);
                 self.settle(pending, "dropped", &no_longer_open, "dropped");
+                self.end_with(change, &no_longer_open);
                 no_longer_open
             }
             Some(Ok((pending, Some(began), generation))) => {
@@ -263,6 +290,7 @@ impl Assistant {
         voice: bool,
     ) -> ActionResult {
         let sentence: String = text.chars().take(MAX_SENTENCE_CHARS).collect();
+        let mark = cloud.on_mark();
         let (request, epoch) = self.request_for(cloud, sentence);
         let reply = cloud.provider.ask(&request);
         let audit = |outcome: &ActionResult, decision: &str| {
@@ -275,6 +303,11 @@ impl Assistant {
             let dropped = failed(DROPPED_MESSAGE);
             audit(&dropped, "dropped");
             return dropped;
+        }
+        // Turned off while we waited: neither the reply nor a cloud error is shown, spoken,
+        // asked or remembered, but this command still ends.
+        if !cloud.still_on(mark) {
+            return self.drop_after_off(text, intent, generation);
         }
 
         let reply = match reply {
@@ -301,7 +334,7 @@ impl Assistant {
             voice,
         };
         if !matches!(reply.kind, ReplyKind::Answer) {
-            return self.suggest(cloud, &reply, exchange, epoch, command);
+            return self.suggest(cloud, &reply, exchange, (epoch, mark), command);
         }
 
         audit(
@@ -325,7 +358,7 @@ impl Assistant {
         cloud: &Cloud,
         reply: &LlmReply,
         exchange: Exchange,
-        epoch: u64,
+        (epoch, mark): (u64, u64),
         command: Command<'_>,
     ) -> ActionResult {
         let refuse = |intent: &Intent, reason: String, exchange: Exchange| {
@@ -371,33 +404,41 @@ impl Assistant {
 
         let asked = {
             let mut inner = self.lock();
-            let owner = inner.generation == command.generation;
-            match inner.next_id.checked_add(1) {
-                Some(next) if owner => {
-                    match step(&mut inner.machine, StateInput::AwaitConfirmation) {
-                        Ok(change) => {
-                            pending.id = inner.next_id;
-                            inner.next_id = next;
-                            let id = pending.id;
-                            pending.asked_at = Instant::now();
-                            inner.pending = Some(pending);
-                            Ok((id, change))
-                        }
-                        Err(_) => Err((pending, owner)),
+            let next = inner.next_id.checked_add(1);
+            if inner.generation != command.generation {
+                Err((pending, NotAsked::Cancelled))
+            } else if !cloud.still_on(mark) {
+                // Checked under the lock `set_cloud_enabled(false)` takes to drop a question,
+                // after it bumps the mark: either it sees this question or we see the mark.
+                Err((pending, NotAsked::CloudOff))
+            } else if let Some(next) = next {
+                match step(&mut inner.machine, StateInput::AwaitConfirmation) {
+                    Ok(change) => {
+                        pending.id = inner.next_id;
+                        inner.next_id = next;
+                        let id = pending.id;
+                        pending.asked_at = Instant::now();
+                        inner.pending = Some(pending);
+                        Ok((id, change))
                     }
+                    Err(_) => Err((pending, NotAsked::OutOfIds)),
                 }
-                _ => Err((pending, owner)),
+            } else {
+                Err((pending, NotAsked::OutOfIds))
             }
         };
         let (id, change) = match asked {
             Ok(asked) => asked,
             // Cancelled since the ownership check above: as for any late reply.
-            Err((pending, false)) => {
+            Err((pending, NotAsked::Cancelled)) => {
                 let dropped = failed(DROPPED_MESSAGE);
                 self.settle(pending, "dropped", &dropped, "dropped");
                 return dropped;
             }
-            Err((pending, true)) => {
+            Err((pending, NotAsked::CloudOff)) => {
+                return self.drop_after_off(&pending.input, &pending.intent, command.generation);
+            }
+            Err((pending, NotAsked::OutOfIds)) => {
                 return self.drop_unasked(pending, command.generation, OUT_OF_IDS_MESSAGE);
             }
         };
@@ -418,6 +459,22 @@ impl Assistant {
             self.speak_question(id, &shown.name);
         }
         ActionResult::NeedsConfirmation
+    }
+
+    /// A reply that arrived after cloud use was turned off: audited as dropped, nothing else
+    /// kept, and the command ends in `Idle` with the UI told.
+    fn drop_after_off(&self, text: &str, intent: &Intent, generation: u64) -> ActionResult {
+        let dropped = failed(CLOUD_OFF_MESSAGE);
+        self.record_audit_from(text, intent, &dropped, Source::Cloud, Some("dropped"));
+        if let Some(change) = self.transition_if_owner(generation, StateInput::Cancel) {
+            self.end_with(Some(change), &dropped);
+        }
+        dropped
+    }
+
+    /// Apply `input` to the state machine, if it is allowed now.
+    fn lock_step(&self, input: StateInput) -> Option<crate::pipeline::Change> {
+        step(&mut self.lock().machine, input).ok()
     }
 
     /// Drop a validated suggestion before any question was shown, and finish the command.

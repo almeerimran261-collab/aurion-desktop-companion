@@ -8,7 +8,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/); versions follow 
 - Milestone 4: an optional cloud language model (Groq), off by default. A sentence the built-in commands can't handle can be answered in words or turned into one suggested action.
 - Suggestions pass the same safety check as typed commands and run only after you click **Yes**. The question (state `Confirming`) is dropped on No, Esc, a new command, push-to-talk, hiding or minimizing the window, turning cloud use off, or after 60 seconds.
 - Suggestions can name Desktop, Documents, Downloads, Pictures, Music, Videos or something inside them.
-- Settings: a "Use cloud model (Groq)" switch, saving and deleting the API key (kept in Windows Credential Manager), and "Clear chat".
+- Settings: a "Use cloud model (Groq)" switch, saving and deleting the API key (kept in Windows Credential Manager), and "Clear chat". Settings says "Click Save to apply." while the switch is not saved, and "Cloud use is on but no key is saved, so nothing is sent." when that is the case. Turning cloud use off takes effect even if the rest of the save fails.
+- With cloud use on but no usable key, nothing is sent and the message says why (no key saved, or the key could not be read). Built-in commands never read the key.
+- A lone "yes", "no", "ok" or "okay" is never sent. Typed while a question is open, it drops the question, runs nothing and says "Use the Yes or No buttons."
+- The history keeps each reply as its kind and text, with the text cut to 1,000 characters. A request Groq finds too large gives "That was too much for Groq. Press Clear chat and try again."
 - New `llm` crate: provider interface, Groq adapter, strict reply parsing and key storage, with fakes for tests.
 - Audit entries now record `source` (`rules` or `cloud`) and `decision`. Answer text is not logged.
 - README: cloud setup, what is sent, privacy notes and a manual check list.

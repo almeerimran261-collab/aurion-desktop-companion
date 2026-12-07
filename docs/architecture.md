@@ -35,13 +35,18 @@ Rust is the source of truth. `cargo test -p contracts` regenerates the TypeScrip
 
 ## Cloud fallback
 
-Used only when cloud use is on (`UserSettings::cloud_enabled`, off by default) and a key is saved. Otherwise the flow above is unchanged.
+Used only when cloud use is on (`UserSettings::cloud_enabled`, off by default). With it off the flow above is unchanged. With it on but no usable key, a sentence that would be sent is not: the command fails with the local message followed by why.
 
 ```
 text -> router::parse -> Intent
-  -> core::fallback::needs_model: Unknown (unless empty or meant as cancel), an unknown app
-     name, an unknown site name or a site target with spaces that fails validation, or a
-     folder/file argument with no \ / : . Anything else, other refusals included, stays local.
+  -> core::fallback::needs_model: Unknown (unless empty, meant as cancel, or a lone
+     yes/no/ok/okay), an unknown app name, an unknown site name or a site target with spaces
+     that fails validation, or a folder/file argument with no \ / : . Anything else, other
+     refusals included, stays local.
+  -> LlmProvider::key_status (the key is read only here): Missing or Unreadable -> Failed
+     ("<local message> Cloud use is on, but no Groq API key is saved. Add it in Settings." or
+     "<local message> I couldn't read your API key. Save it again in Settings."), nothing sent
+  -> cloud use checked again right before sending: turned off meanwhile -> dropped, nothing sent
   -> state Processing; LlmProvider::ask with the sentence (max 1000 chars), up to 6 earlier
      exchanges, and the app and site names. No lock is held during the call.
   -> reply dropped if the command was cancelled, or cloud use was turned off meanwhile
@@ -58,8 +63,9 @@ text -> router::parse -> Intent
 
 - **The model's reply is untrusted.** It must be exactly `{kind, value}` (strict structured output, parsed again locally). The most it can become is an `Intent`; `safety` stays the only maker of `Action`s, and there is no "run a command" action.
 - **The Groq adapter** makes one HTTPS request to a fixed address from Rust (so the UI's content security policy is unchanged): model `openai/gpt-oss-120b`, 20 s timeout, no redirects, no retries, no streaming or tools, replies over 64 KiB refused. It uses the system proxy and both the bundled and Windows root certificates. Errors carry at most a status code.
-- **Key:** the UI can save, delete and ask whether one is saved (`set_api_key`, `delete_api_key`, `has_api_key`); no command returns it. If the store cannot be read, the provider reports not ready and nothing is sent.
-- **History** lives in memory in `core`, cleared by `clear_chat`, by turning cloud use off and by quitting. An exchange asked before a clear is not stored after it. A failed request is not stored.
+- **Key:** the UI can save, delete and ask whether one is saved (`set_api_key`, `delete_api_key`, `has_api_key`); no command returns it. `LlmProvider::key_status` reports `Ready`, `Missing` or `Unreadable` (the store cannot be read, or what it holds is not a usable key); only `Ready` lets anything be sent, and the failure says which of the other two it was.
+- **Switch:** `save_settings` turns cloud use off first, so turning it off takes effect even when the rest of the save fails (the error is still returned); turning it on happens only after a successful save.
+- **History** lives in memory in `core`, cleared by `clear_chat`, by turning cloud use off and by quitting. An exchange asked before a clear is not stored after it. A failed request is not stored. The reply is kept as `{kind, value}` written again as JSON with `value` cut to 1,000 characters, so the history stays small. If Groq still answers HTTP 413, the error is "That was too much for Groq. Press Clear chat and try again."
 - **Cancel** does not abort the HTTP request; it disowns it (generation counter) and the late reply is ignored.
 
 ## Confirming
@@ -73,6 +79,7 @@ text -> router::parse -> Intent
 | `Confirming` | No | `Idle` |
 | `Confirming` | cancel, hide or minimize, 60 s timeout, cloud use turned off | `Idle` |
 | `Confirming` | a new typed command | `Idle`, then the new command runs |
+| `Confirming` | a typed lone "yes", "no", "ok" or "okay" | `Idle`, then `Processing` and `Error` with "Use the Yes or No buttons."; nothing is sent or run |
 | `Confirming` | push-to-talk | `Idle`, then `Listening` |
 
 An answer for any other id does nothing ("That question is no longer open."), so a late or repeated click cannot run anything twice. The 60 seconds are enforced by a timer thread in `src-tauri` (`expire`) and checked again on Yes. Speech cannot answer: a transcript arriving while `Confirming` is refused and the question stays. For a spoken command the question is read aloud without leaving `Confirming`. `window::hide_main` and `window::minimized` call `drop_pending`.

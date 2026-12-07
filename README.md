@@ -62,7 +62,7 @@ With this on, a sentence the built-in commands can't handle is sent to [Groq](ht
 1. Create a Groq account and an API key yourself at <https://console.groq.com>. Groq has had a free plan; its terms and limits can change at any time, so check your account page.
 2. Optional: look at the data controls in your Groq account, including zero data retention. Whether to turn them on is your choice; AURION does not change or check them.
 3. In AURION open **Settings**, paste the key into **Groq API key** and click **Save key**. The key is saved at once.
-4. Tick **Use cloud model (Groq)** and click **Save**. The switch only takes effect when you save.
+4. Tick **Use cloud model (Groq)** and click **Save**. The switch only takes effect when you save; until then Settings says "Click Save to apply." Turning it off takes effect even if the rest of the save fails. With the switch on and no key saved, Settings says "Cloud use is on but no key is saved, so nothing is sent."
 
 **Delete key** removes the key at once. The key is kept in Windows Credential Manager (under Windows Credentials, as the generic credential `groq-api-key.dev.aurion.desktop`), not in `settings.json`. The window can only ask whether a key is saved; it never gets the key back.
 
@@ -75,12 +75,14 @@ The built-in commands are tried first. A sentence is sent only if cloud use is o
 - `go to` followed by text with spaces that is not a site name, such as `go to my email`;
 - a folder or file command whose argument has no `\`, `/` or `:`, such as `open the downloads folder`.
 
-Other safety refusals are final and are not sent: for example a full path that does not exist, a blocked file type, or an address that is not http/https. `cancel`, `stop`, `never mind`, and short sentences of up to three words starting with those, are not sent either. Typed and spoken commands behave the same.
+Other safety refusals are final and are not sent: for example a full path that does not exist, a blocked file type, or an address that is not http/https. `cancel`, `stop`, `never mind`, and short sentences of up to three words starting with those, are not sent either, nor is a lone `yes`, `no`, `ok` or `okay`. Typed and spoken commands behave the same.
+
+If cloud use is on but no key is saved, nothing is sent: the usual message is followed by "Cloud use is on, but no Groq API key is saved. Add it in Settings." If the key cannot be read, it is followed by "I couldn't read your API key. Save it again in Settings." Built-in commands never read the key.
 
 ### What is sent
 
 - The sentence, cut to 1,000 characters. **It is sent exactly as you typed or said it**, so anything private in it (a file name, a path, a password) goes too.
-- Up to the last 6 exchanges with the model since AURION started (or since the chat was last cleared): your sentence, the model's reply as it wrote it, and one word for what happened (shown, refused, confirmed, declined, dropped or failed).
+- Up to the last 6 exchanges with the model since AURION started (or since the chat was last cleared): your sentence, the model's reply (its kind and text, rewritten by AURION with the text cut to 1,000 characters), and one word for what happened (shown, refused, confirmed, declined, dropped or failed).
 - The **names** of your allowed apps and sites, including the built-in ones. Never their paths or addresses.
 - Fixed instructions and request settings (such as the model name), and your API key to sign the request in.
 
@@ -93,7 +95,7 @@ A suggestion can be to open one of your apps, a site name or http(s) address, a 
 Each suggestion passes the same safety check as a typed command. If it passes, AURION shows exactly what would open (app name and program path, full path, or full address) and waits. **No** has the keyboard focus. The only way to run it is the **Yes** button; typing or saying "yes" does not answer, and the model cannot answer for you. The question is dropped, and nothing runs, if you:
 
 - click **No**, press `Esc` or click **Cancel**;
-- type another command, or press push-to-talk;
+- type another command, or press push-to-talk (typing just `yes`, `no`, `ok` or `okay` drops it too, says "Use the Yes or No buttons." and sends nothing);
 - hide, close or minimize the window, or quit;
 - turn cloud use off and save;
 - wait 60 seconds.
@@ -104,7 +106,7 @@ If the window is hidden or minimized when a suggestion arrives, it is dropped wi
 
 An answer is shown as plain text (no clickable links), labelled "From the cloud model (Groq)", and cut to 2,000 characters. It can be wrong. For voice commands, with **Speak replies aloud** on, the first 300 characters or so are read out; a suggestion is read as "Open ...? Check the window." The result of answering Yes or No is shown, not spoken.
 
-`Esc` or **Cancel** while AURION is waiting for Groq returns to Idle at once and the reply is ignored. The request itself is not recalled: the sentence has already been sent. Hiding the window does **not** cancel a request: an answer that arrives later is still kept for you (and read aloud for a voice command), while a suggestion is dropped. A request gives up after 20 seconds and is not retried. If you were offline, the key was rejected or the limit was reached, AURION says so.
+`Esc` or **Cancel** while AURION is waiting for Groq returns to Idle at once and the reply is ignored. The request itself is not recalled: the sentence has already been sent. Hiding the window does **not** cancel a request: an answer that arrives later is still kept for you (and read aloud for a voice command), while a suggestion is dropped. A request gives up after 20 seconds and is not retried. If you were offline, the key was rejected or Groq's rate limit was reached, AURION says so. If a request is too large for Groq (usually a long conversation), it says "That was too much for Groq. Press Clear chat and try again."
 
 **Clear chat** (in Settings, or under an answer) makes AURION forget the conversation, so earlier exchanges are not sent again. The conversation is kept only in memory and is also forgotten when you quit or turn cloud use off. Clearing it does not delete anything Groq already received, and does not touch the audit log.
 
@@ -122,7 +124,9 @@ A person runs these with their own key. Replies come from a model, so wording an
 | Check | Expected | Result |
 |---|---|---|
 | Save a key, then look in Credential Manager > Windows Credentials | Settings says "A key is saved."; the entry `groq-api-key.dev.aurion.desktop` is listed | |
-| Delete the key and look again, then type `what is a linked list` | "No key saved."; the entry is gone; the usual "I didn't understand that" message | |
+| With cloud on and saved, delete the key and look again, then type `what is a linked list` | "No key saved." and "Cloud use is on but no key is saved, so nothing is sent."; the entry is gone; the usual "I didn't understand that" message followed by "Cloud use is on, but no Groq API key is saved. Add it in Settings." | |
+| Tick or untick the cloud switch without saving | "Click Save to apply." until you click **Save** | |
+| While a question is open, type `yes` | The question is gone, "Use the Yes or No buttons.", nothing opens | |
 | Cloud off (key saved): type `what is a linked list` | The usual "I didn't understand that" message | |
 | `can you pull up my downloads` | Asks to open the Downloads folder; **Yes** opens it | |
 | `open my downloads` | Asks to open the Downloads folder | |

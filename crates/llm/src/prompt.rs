@@ -15,7 +15,8 @@ pub const MAX_HISTORY: usize = 6;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Exchange {
     pub user: String,
-    /// The model's raw JSON reply.
+    /// The model's reply as `LlmReply::history_text` writes it: `{kind, value}` JSON with the
+    /// value cut to `MAX_HISTORY_VALUE_CHARS` characters.
     pub reply: String,
     /// One word for what happened with the reply.
     pub outcome: &'static str,

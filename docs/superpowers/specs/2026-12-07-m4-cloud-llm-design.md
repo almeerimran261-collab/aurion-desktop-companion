@@ -1,6 +1,6 @@
 # AURION Milestone 4: cloud language model (design)
 
-Date: 2026-12-07 · Status: draft, awaiting approval · Builds on `2026-12-02-aurion-design.md` (weeks 8–9)
+Date: 2026-12-07 · Status: approved 2026-12-07 · Builds on `2026-12-02-aurion-design.md` (weeks 8–9)
 
 Items marked **(proposed)** were filled in by the writer and are open to correction. Everything else was decided by the team.
 

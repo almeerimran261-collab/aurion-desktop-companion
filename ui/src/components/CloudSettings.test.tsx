@@ -13,11 +13,14 @@ vi.mock("../tauriApi", () => api);
 
 import { CloudSettings } from "./CloudSettings";
 
-function show(enabled = false) {
+function show(enabled = false, savedEnabled = enabled) {
   const onChange = vi.fn();
-  render(<CloudSettings enabled={enabled} onChange={onChange} />);
+  render(<CloudSettings enabled={enabled} savedEnabled={savedEnabled} onChange={onChange} />);
   return onChange;
 }
+
+const NO_KEY_ON = "Cloud use is on but no key is saved, so nothing is sent.";
+const UNSAVED = "Click Save to apply.";
 
 describe("CloudSettings", () => {
   beforeEach(() => {
@@ -57,10 +60,40 @@ describe("CloudSettings", () => {
 
     expect(box).not.toBeChecked();
     expect(box).toHaveAccessibleDescription(
-      "When on, sentences AURION doesn't understand are sent to Groq, with your last few exchanges and the names of your apps and sites. No audio, files or paths are sent.",
+      "When on, sentences AURION doesn't understand are sent to Groq, with your last few exchanges and the names of your apps and sites. No audio or file contents are sent. Your sentence is sent exactly as written.",
     );
     await userEvent.click(box);
     expect(onChange).toHaveBeenCalledExactlyOnceWith(true);
+  });
+
+  it("says nothing is sent when the switch is on without a key", async () => {
+    show(true);
+
+    expect(await screen.findByText(NO_KEY_ON)).toBeInTheDocument();
+    expect(screen.queryByText(UNSAVED)).not.toBeInTheDocument();
+  });
+
+  it("does not warn about a missing key when one is saved or the switch is off", async () => {
+    api.hasApiKey.mockResolvedValue(true);
+    show(true);
+    await screen.findByText("A key is saved.");
+    expect(screen.queryByText(NO_KEY_ON)).not.toBeInTheDocument();
+  });
+
+  it("does not warn about a missing key while the switch is off", async () => {
+    show(false);
+    await screen.findByText("No key saved.");
+    expect(screen.queryByText(NO_KEY_ON)).not.toBeInTheDocument();
+  });
+
+  it("says to click Save while the switch differs from the saved setting", async () => {
+    show(true, false);
+    expect(await screen.findByText(UNSAVED)).toBeInTheDocument();
+  });
+
+  it("says to click Save after the switch is turned off but not saved", async () => {
+    show(false, true);
+    expect(await screen.findByText(UNSAVED)).toBeInTheDocument();
   });
 
   it("has an empty password field even when a key is saved", async () => {

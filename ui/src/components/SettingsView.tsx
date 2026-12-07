@@ -8,7 +8,7 @@ interface Props {
 }
 
 export function SettingsView({ onClose, onChatCleared }: Props) {
-  const { settings, warning, error, saving, update, save } = useSettings();
+  const { settings, savedCloud, warning, error, saving, update, save } = useSettings();
 
   if (!settings) {
     return (
@@ -136,6 +136,7 @@ export function SettingsView({ onClose, onChatCleared }: Props) {
 
       <CloudSettings
         enabled={settings.cloud_enabled}
+        savedEnabled={savedCloud ?? settings.cloud_enabled}
         onChange={(cloud_enabled) => edit({ cloud_enabled })}
         onChatCleared={onChatCleared}
       />

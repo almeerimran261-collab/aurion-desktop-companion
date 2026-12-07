@@ -5,6 +5,8 @@ import * as api from "../tauriApi";
 export interface UseSettings {
   /** The draft being edited; null until loaded. */
   settings: UserSettings | null;
+  /** Whether cloud use is on in the settings in force; null until loaded. */
+  savedCloud: boolean | null;
   /** A notice from startup (for example a damaged file that was set aside). */
   warning: string | null;
   /** The backend's explanation when the last save was refused. */
@@ -16,6 +18,7 @@ export interface UseSettings {
 
 export function useSettings(): UseSettings {
   const [settings, setSettings] = useState<UserSettings | null>(null);
+  const [savedCloud, setSavedCloud] = useState<boolean | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -27,6 +30,7 @@ export function useSettings(): UseSettings {
       .then((snapshot) => {
         if (disposed) return;
         setSettings(snapshot.settings);
+        setSavedCloud(snapshot.settings.cloud_enabled);
         setWarning(snapshot.warning);
       })
       .catch((err: unknown) => {
@@ -44,8 +48,11 @@ export function useSettings(): UseSettings {
     try {
       await api.saveSettings(settings);
       setWarning(null);
+      setSavedCloud(settings.cloud_enabled);
       return true;
     } catch (err) {
+      // Turning cloud use off takes effect even when the save fails.
+      if (!settings.cloud_enabled) setSavedCloud(false);
       setError(message(err));
       return false;
     } finally {
@@ -53,7 +60,7 @@ export function useSettings(): UseSettings {
     }
   }, [settings]);
 
-  return { settings, warning, error, saving, update: setSettings, save };
+  return { settings, savedCloud, warning, error, saving, update: setSettings, save };
 }
 
 function message(err: unknown): string {

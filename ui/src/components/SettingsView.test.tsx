@@ -231,6 +231,39 @@ describe("SettingsView", () => {
     );
   });
 
+  it("says to click Save until the cloud switch is saved", async () => {
+    loaded(base);
+    render(<SettingsView onClose={vi.fn()} />);
+    const cloud = await screen.findByLabelText("Use cloud model (Groq)");
+    expect(screen.queryByText("Click Save to apply.")).not.toBeInTheDocument();
+
+    await userEvent.click(cloud);
+    expect(screen.getByText("Click Save to apply.")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(screen.queryByText("Click Save to apply.")).not.toBeInTheDocument(),
+    );
+  });
+
+  it("a failed save still turns cloud use off, but not on", async () => {
+    loaded({ ...base, settings: { ...base.settings, cloud_enabled: true } });
+    api.saveSettings.mockRejectedValue("Could not save.");
+    render(<SettingsView onClose={vi.fn()} />);
+    const cloud = await screen.findByLabelText("Use cloud model (Groq)");
+
+    await userEvent.click(cloud);
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not save.");
+    expect(screen.queryByText("Click Save to apply.")).not.toBeInTheDocument();
+
+    await userEvent.click(cloud);
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.saveSettings).toHaveBeenCalledTimes(2));
+    expect(screen.getByText("Click Save to apply.")).toBeInTheDocument();
+  });
+
   it("Back calls onClose", async () => {
     loaded(base);
     const onClose = vi.fn();

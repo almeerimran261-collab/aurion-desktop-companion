@@ -2,7 +2,10 @@ import { useEffect, useState } from "react";
 import * as api from "../tauriApi";
 
 interface Props {
+  /** The switch as shown, which may not be saved yet. */
   enabled: boolean;
+  /** Whether cloud use is on in the settings in force. Defaults to `enabled`. */
+  savedEnabled?: boolean;
   onChange: (on: boolean) => void;
   onChatCleared?: () => void;
 }
@@ -12,7 +15,12 @@ interface Props {
  * deleted at once, as is the chat. The UI only learns whether a key is saved, never the key
  * itself.
  */
-export function CloudSettings({ enabled, onChange, onChatCleared }: Props) {
+export function CloudSettings({
+  enabled,
+  savedEnabled = enabled,
+  onChange,
+  onChatCleared,
+}: Props) {
   const [key, setKey] = useState("");
   /** Null until known. */
   const [saved, setSaved] = useState<boolean | null>(null);
@@ -73,8 +81,13 @@ export function CloudSettings({ enabled, onChange, onChatCleared }: Props) {
       </label>
       <p id="cloud-notice" className="hint">
         When on, sentences AURION doesn't understand are sent to Groq, with your last few
-        exchanges and the names of your apps and sites. No audio, files or paths are sent.
+        exchanges and the names of your apps and sites. No audio or file contents are sent. Your
+        sentence is sent exactly as written.
       </p>
+      {enabled !== savedEnabled && <p className="hint">Click Save to apply.</p>}
+      {enabled && saved === false && (
+        <p className="hint">Cloud use is on but no key is saved, so nothing is sent.</p>
+      )}
 
       <label htmlFor="api-key">Groq API key</label>
       <input

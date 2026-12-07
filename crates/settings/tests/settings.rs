@@ -536,3 +536,32 @@ fn replacement_push_to_talk_skips_a_summon_key_that_equals_the_first_choice() {
     .unwrap();
     assert_eq!(load(&path).settings.push_to_talk, "Ctrl+Alt+V");
 }
+
+// ---------- cloud ----------
+
+#[test]
+fn file_without_cloud_enabled_loads_it_off_and_keeps_apps() {
+    let dir = TempDir::new().unwrap();
+    let path = settings_path(&dir);
+    let exe = exe_in(&dir, "tool.exe");
+    let file = serde_json::json!({ "apps": [{ "name": "tool", "path": exe }] });
+    fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+
+    let snap = load(&path);
+
+    assert!(!snap.settings.cloud_enabled);
+    assert_eq!(snap.settings.apps, vec![app("tool", &exe)]);
+    assert_eq!(snap.warning, None);
+}
+
+#[test]
+fn cloud_enabled_survives_save_and_load() {
+    let dir = TempDir::new().unwrap();
+    let path = settings_path(&dir);
+    let s = UserSettings {
+        cloud_enabled: true,
+        ..UserSettings::default()
+    };
+    save(&path, &s).unwrap();
+    assert!(load(&path).settings.cloud_enabled);
+}

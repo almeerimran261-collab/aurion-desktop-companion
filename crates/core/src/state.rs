@@ -1,4 +1,4 @@
-//! The assistant state machine: Idle, Listening, Processing, Speaking, Error.
+//! The assistant state machine: Idle, Listening, Processing, Speaking, Confirming, Error.
 //!
 //! Cancel is accepted from every state and always returns to Idle.
 
@@ -11,6 +11,8 @@ pub enum StateInput {
     StartListening,
     BeginProcessing,
     ResponseReady,
+    /// A proposed action needs the user's approval.
+    AwaitConfirmation,
     ActionSucceeded,
     ActionFailed,
     Cancel,
@@ -60,11 +62,12 @@ impl StateMachine {
         let next = match (self.state, input) {
             (_, Cancel) => Idle,
             (Idle, StartListening) => Listening,
-            (Idle | Listening, BeginProcessing) => Processing,
+            (Idle | Listening | Confirming, BeginProcessing) => Processing,
             (Processing, ResponseReady) => Speaking,
-            (Processing | Speaking, ActionSucceeded) => Idle,
+            (Processing, AwaitConfirmation) => Confirming,
+            (Processing | Speaking | Confirming, ActionSucceeded) => Idle,
             // From Listening: the listen produced nothing usable (silence, recognizer error).
-            (Listening | Processing | Speaking, ActionFailed) => Error,
+            (Listening | Processing | Speaking | Confirming, ActionFailed) => Error,
             (Error, Reset) => Idle,
             (state, input) => return Err(TransitionError { state, input }),
         };
@@ -109,7 +112,7 @@ mod tests {
 
     #[test]
     fn cancel_from_every_state_returns_idle() {
-        for start in [Idle, Listening, Processing, Speaking, Error] {
+        for start in [Idle, Listening, Processing, Speaking, Confirming, Error] {
             let mut m = machine_in(start);
             assert_eq!(m.handle(StateInput::Cancel), Ok(Idle), "from {start:?}");
         }
@@ -143,6 +146,45 @@ mod tests {
         let mut m = machine_in(Listening);
         assert_eq!(m.handle(StateInput::ActionFailed), Ok(Error));
         assert_eq!(m.state(), Error);
+    }
+
+    #[test]
+    fn processing_to_confirming_on_await_confirmation() {
+        let mut m = machine_in(Processing);
+        assert_eq!(m.handle(StateInput::AwaitConfirmation), Ok(Confirming));
+        assert_eq!(m.state(), Confirming);
+    }
+
+    #[test]
+    fn confirming_to_processing_on_begin() {
+        let mut m = machine_in(Confirming);
+        assert_eq!(m.handle(StateInput::BeginProcessing), Ok(Processing));
+    }
+
+    #[test]
+    fn confirming_to_idle_on_success() {
+        let mut m = machine_in(Confirming);
+        assert_eq!(m.handle(StateInput::ActionSucceeded), Ok(Idle));
+    }
+
+    #[test]
+    fn confirming_to_error_on_failure() {
+        let mut m = machine_in(Confirming);
+        assert_eq!(m.handle(StateInput::ActionFailed), Ok(Error));
+    }
+
+    #[test]
+    fn await_confirmation_while_idle_is_rejected() {
+        let mut m = StateMachine::new();
+        assert!(m.handle(StateInput::AwaitConfirmation).is_err());
+        assert_eq!(m.state(), Idle);
+    }
+
+    #[test]
+    fn start_listening_while_confirming_is_rejected() {
+        let mut m = machine_in(Confirming);
+        assert!(m.handle(StateInput::StartListening).is_err());
+        assert_eq!(m.state(), Confirming);
     }
 
     #[test]

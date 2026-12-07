@@ -1,4 +1,4 @@
-use contracts::{ActionResult, AssistantEvent, AssistantState, Intent};
+use contracts::{ActionResult, AssistantEvent, AssistantState, Confirmation, Intent};
 
 fn roundtrip<T>(value: &T) -> T
 where
@@ -39,6 +39,31 @@ fn event_roundtrips_through_json() {
         state: AssistantState::Processing,
     };
     assert_eq!(roundtrip(&event), event);
+}
+
+#[test]
+fn cloud_variants_roundtrip_through_json() {
+    let answer = ActionResult::Answer {
+        text: "Paris.".into(),
+    };
+    assert_eq!(roundtrip(&answer), answer);
+    let pending = ActionResult::NeedsConfirmation;
+    assert_eq!(roundtrip(&pending), pending);
+    let event = AssistantEvent::ConfirmRequested {
+        confirmation: Confirmation {
+            id: 7,
+            question: "Open this site?".into(),
+            detail: "https://docs.rs".into(),
+        },
+    };
+    assert_eq!(roundtrip(&event), event);
+    let state = AssistantState::Confirming;
+    assert_eq!(roundtrip(&state), state);
+}
+
+#[test]
+fn settings_default_has_cloud_off() {
+    assert!(!contracts::UserSettings::default().cloud_enabled);
 }
 
 #[test]
@@ -83,6 +108,7 @@ fn settings_round_trips_through_json() {
         push_to_talk: "Ctrl+Shift+V".into(),
         speak_replies: false,
         start_with_windows: true,
+        cloud_enabled: true,
     };
     let json = serde_json::to_string(&s).unwrap();
     assert!(

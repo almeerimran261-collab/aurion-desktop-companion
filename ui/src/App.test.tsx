@@ -31,7 +31,7 @@ describe("App keyboard", () => {
     api.cancel.mockReset().mockResolvedValue(undefined);
     api.hideWindow.mockReset().mockResolvedValue(undefined);
     api.getSettings.mockReset().mockResolvedValue({
-      settings: { shortcut: "Ctrl+Alt+A", apps: [], sites: [], push_to_talk: "Ctrl+Alt+V", speak_replies: true, start_with_windows: false },
+      settings: { shortcut: "Ctrl+Alt+A", apps: [], sites: [], push_to_talk: "Ctrl+Alt+V", speak_replies: true, start_with_windows: false, cloud_enabled: false },
       warning: null,
     });
     api.listener = null;
@@ -86,7 +86,7 @@ describe("App keyboard", () => {
 
   it("shows a startup warning in the main panel without opening Settings", async () => {
     api.getSettings.mockResolvedValue({
-      settings: { shortcut: "Ctrl+Alt+A", apps: [], sites: [], push_to_talk: "Ctrl+Alt+V", speak_replies: true, start_with_windows: false },
+      settings: { shortcut: "Ctrl+Alt+A", apps: [], sites: [], push_to_talk: "Ctrl+Alt+V", speak_replies: true, start_with_windows: false, cloud_enabled: false },
       warning: "Your settings file could not be used, so defaults are active.",
     });
     render(<App />);

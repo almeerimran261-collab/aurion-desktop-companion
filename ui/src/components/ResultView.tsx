@@ -9,5 +9,10 @@ export function ResultView({ result }: { result: ActionResult | null }) {
       </p>
     );
   }
-  return <p className="result result-ok">{result.message}</p>;
+  if (result.type === "NeedsConfirmation") return null;
+  return (
+    <p className="result result-ok">
+      {result.type === "Answer" ? result.text : result.message}
+    </p>
+  );
 }

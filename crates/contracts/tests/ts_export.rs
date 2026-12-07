@@ -1,8 +1,8 @@
 use std::path::Path;
 
 use contracts::{
-    Action, ActionResult, AppEntry, AssistantEvent, AssistantState, Intent, SettingsSnapshot,
-    SiteEntry, UserSettings,
+    Action, ActionResult, AppEntry, AssistantEvent, AssistantState, Confirmation, Intent,
+    SettingsSnapshot, SiteEntry, UserSettings,
 };
 use ts_rs::TS;
 
@@ -13,6 +13,7 @@ fn ts_files_are_generated() {
     Action::export_all().expect("export Action");
     ActionResult::export_all().expect("export ActionResult");
     AssistantEvent::export_all().expect("export AssistantEvent");
+    Confirmation::export_all().expect("export Confirmation");
     AppEntry::export_all().expect("export AppEntry");
     SiteEntry::export_all().expect("export SiteEntry");
     UserSettings::export_all().expect("export UserSettings");
@@ -25,6 +26,7 @@ fn ts_files_are_generated() {
         "Action.ts",
         "ActionResult.ts",
         "AssistantEvent.ts",
+        "Confirmation.ts",
         "AppEntry.ts",
         "SiteEntry.ts",
         "UserSettings.ts",

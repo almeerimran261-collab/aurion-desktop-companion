@@ -3,4 +3,4 @@
 /**
  * The honest outcome of an action.
  */
-export type ActionResult = { "type": "Ok", message: string, } | { "type": "Failed", reason: string, };
+export type ActionResult = { "type": "Ok", message: string, } | { "type": "Failed", reason: string, } | { "type": "Answer", text: string, } | { "type": "NeedsConfirmation" };

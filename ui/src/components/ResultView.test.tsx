@@ -18,6 +18,19 @@ describe("ResultView", () => {
     expect(screen.getByText("Launched notepad.exe")).toBeInTheDocument();
   });
 
+  it("shows an answer as plain text without an alert", () => {
+    render(<ResultView result={{ type: "Answer", text: "Paris." }} />);
+
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("Paris.")).toHaveClass("result", "result-ok");
+  });
+
+  it("renders nothing while a confirmation is pending", () => {
+    const { container } = render(<ResultView result={{ type: "NeedsConfirmation" }} />);
+
+    expect(container).toBeEmptyDOMElement();
+  });
+
   it("renders nothing before any command has run", () => {
     const { container } = render(<ResultView result={null} />);
 

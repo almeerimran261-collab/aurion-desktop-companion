@@ -3,4 +3,4 @@
 /**
  * What the assistant is doing right now.
  */
-export type AssistantState = { "type": "Idle" } | { "type": "Listening" } | { "type": "Processing" } | { "type": "Speaking" } | { "type": "Error" };
+export type AssistantState = { "type": "Idle" } | { "type": "Listening" } | { "type": "Processing" } | { "type": "Speaking" } | { "type": "Confirming" } | { "type": "Error" };

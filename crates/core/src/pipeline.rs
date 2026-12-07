@@ -118,7 +118,7 @@ impl Assistant {
             let mut interrupted_speech = false;
             match inner.machine.state() {
                 AssistantState::Listening => return Ok(()),
-                AssistantState::Processing => return Err(busy()),
+                AssistantState::Processing | AssistantState::Confirming => return Err(busy()),
                 AssistantState::Speaking => {
                     // Bump the generation before stopping the speaker (see `cancel`).
                     inner.generation += 1;
@@ -211,8 +211,13 @@ impl Assistant {
 
         let input = match (&intent, &result) {
             (Intent::Cancel, _) => StateInput::Cancel,
-            (_, ActionResult::Ok { .. }) => StateInput::ActionSucceeded,
-            (_, ActionResult::Failed { .. }) => StateInput::ActionFailed,
+            (_, ActionResult::Ok { .. } | ActionResult::Answer { .. }) => {
+                StateInput::ActionSucceeded
+            }
+            // `run` never returns `NeedsConfirmation`; if it did, nothing ran, so not success.
+            (_, ActionResult::Failed { .. } | ActionResult::NeedsConfirmation) => {
+                StateInput::ActionFailed
+            }
         };
         if voice && input != StateInput::Cancel {
             self.speak_reply(generation, &result);
@@ -234,6 +239,12 @@ impl Assistant {
         if !self.speak_replies.load(Ordering::SeqCst) {
             return;
         }
+        let reply = match result {
+            ActionResult::Ok { message } => message,
+            ActionResult::Failed { reason } => reason,
+            ActionResult::Answer { text } => text,
+            ActionResult::NeedsConfirmation => return,
+        };
         let Some(speaker) = self.speaker.as_deref() else {
             return;
         };
@@ -246,10 +257,6 @@ impl Assistant {
         if !self.owns(generation) {
             return;
         }
-        let reply = match result {
-            ActionResult::Ok { message } => message,
-            ActionResult::Failed { reason } => reason,
-        };
         if let Err(err) = speaker.speak(&voice::speakable(reply)) {
             eprintln!("aurion: could not speak the reply: {err}");
         }

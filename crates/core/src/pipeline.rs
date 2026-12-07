@@ -17,6 +17,7 @@ use contracts::{ActionResult, AssistantEvent, AssistantState, Intent};
 use safety::{AuditEntry, AuditLog, SafetyConfig, Source};
 use voice::TtsEngine;
 
+use crate::cloud::Cloud;
 use crate::state::{StateInput, StateMachine, TransitionError};
 
 const AUDIT_INPUT_MAX_CHARS: usize = 1000;
@@ -42,6 +43,7 @@ pub struct Assistant {
     emit: EventSink,
     speaker: Option<Box<dyn TtsEngine>>,
     speak_replies: AtomicBool,
+    pub(crate) cloud: Option<Cloud>,
 }
 
 struct Change {
@@ -67,6 +69,7 @@ impl Assistant {
             emit,
             speaker: None,
             speak_replies: AtomicBool::new(true),
+            cloud: None,
         }
     }
 
@@ -206,10 +209,23 @@ impl Assistant {
         self.emit_change(began);
 
         let intent = router::parse(text);
+        if let Some(model) = self.model_for(&intent) {
+            return self.ask_model(model, text, &intent, generation, voice);
+        }
         let result = self.run(&intent);
         self.record_audit(text, &intent, &result);
+        self.finish(generation, &intent, result, voice)
+    }
 
-        let input = match (&intent, &result) {
+    /// Speak the reply to a voice command, then move the state on and announce the result.
+    pub(crate) fn finish(
+        &self,
+        generation: u64,
+        intent: &Intent,
+        result: ActionResult,
+        voice: bool,
+    ) -> ActionResult {
+        let input = match (intent, &result) {
             (Intent::Cancel, _) => StateInput::Cancel,
             (_, ActionResult::Ok { .. } | ActionResult::Answer { .. }) => {
                 StateInput::ActionSucceeded
@@ -277,7 +293,7 @@ impl Assistant {
         rejected
     }
 
-    fn current_config(&self) -> SafetyConfig {
+    pub(crate) fn current_config(&self) -> SafetyConfig {
         self.config
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -303,13 +319,24 @@ impl Assistant {
 
     /// An audit failure is reported on stderr but never hides the action's own result.
     fn record_audit(&self, text: &str, intent: &Intent, result: &ActionResult) {
+        self.record_audit_from(text, intent, result, Source::Rules, None);
+    }
+
+    pub(crate) fn record_audit_from(
+        &self,
+        text: &str,
+        intent: &Intent,
+        outcome: &ActionResult,
+        source: Source,
+        decision: Option<&str>,
+    ) {
         let entry = AuditEntry {
             timestamp: epoch_millis(),
             input: text.chars().take(AUDIT_INPUT_MAX_CHARS).collect(),
             intent: intent.clone(),
-            outcome: result.clone(),
-            source: Source::Rules,
-            decision: None,
+            outcome: outcome.clone(),
+            source,
+            decision: decision.map(str::to_string),
         };
         if let Err(err) = self.audit.record(&entry) {
             eprintln!("aurion: could not write audit log: {err}");
@@ -355,7 +382,7 @@ impl Assistant {
         step(&mut inner.machine, input).ok()
     }
 
-    fn owns(&self, generation: u64) -> bool {
+    pub(crate) fn owns(&self, generation: u64) -> bool {
         self.lock().generation == generation
     }
 

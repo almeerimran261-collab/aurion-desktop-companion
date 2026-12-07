@@ -1,5 +1,6 @@
 //! AURION core: the assistant state machine and the command pipeline.
 
+mod cloud;
 pub mod fallback;
 pub mod known_folders;
 pub mod pipeline;

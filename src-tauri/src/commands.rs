@@ -105,6 +105,7 @@ pub fn get_settings(active: State<'_, ActiveSettings>) -> SettingsSnapshot {
 
 /// Validate, apply and save new settings. Either everything happens or nothing does:
 /// a failure leaves the previous shortcut, start-with-Windows entry, file and allowlist in place.
+/// The one exception: turning cloud use off takes effect even if the save fails.
 #[tauri::command]
 pub fn save_settings(
     settings: UserSettings,
@@ -113,21 +114,54 @@ pub fn save_settings(
     path: State<'_, SettingsPath>,
     active: State<'_, ActiveSettings>,
 ) -> Result<(), String> {
+    let cloud_enabled = settings.cloud_enabled;
+    switch_cloud(
+        cloud_enabled,
+        |on| assistant.set_cloud_enabled(on),
+        || apply_settings(settings, &app, &assistant, &path, &active),
+    )
+}
+
+/// Turning cloud use off happens first, so it takes effect even when `save` fails; turning it
+/// on happens only after `save` succeeds. `save`'s error is returned either way.
+fn switch_cloud(
+    on: bool,
+    set_cloud_enabled: impl Fn(bool),
+    save: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    if !on {
+        set_cloud_enabled(false);
+    }
+    save()?;
+    if on {
+        set_cloud_enabled(true);
+    }
+    Ok(())
+}
+
+/// Everything `save_settings` does apart from switching cloud use.
+fn apply_settings(
+    settings: UserSettings,
+    app: &AppHandle,
+    assistant: &Assistant,
+    path: &SettingsPath,
+    active: &ActiveSettings,
+) -> Result<(), String> {
     settings::validate(&settings).map_err(|err| err.to_string())?;
 
     let registered = lock(&app.state::<shortcut::ActiveShortcut>().0).clone();
     let wanted = shortcut::Registered::both(&settings.shortcut, &settings.push_to_talk);
     let shortcut_changed = registered != wanted;
     if shortcut_changed {
-        shortcut::register(&app, &settings.shortcut, &settings.push_to_talk)?;
+        shortcut::register(app, &settings.shortcut, &settings.push_to_talk)?;
     }
 
     // Autostart goes before the file write, so a failure here has nothing on disk to undo.
-    let previous_autostart = match autostart::apply(&app, settings.start_with_windows) {
+    let previous_autostart = match autostart::apply(app, settings.start_with_windows) {
         Ok(previous) => previous,
         Err(mut message) => {
             if shortcut_changed {
-                if let Err(restore_error) = shortcut::restore(&app, &registered) {
+                if let Err(restore_error) = shortcut::restore(app, &registered) {
                     message = format!("{message} {restore_error}");
                 }
             }
@@ -137,12 +171,12 @@ pub fn save_settings(
 
     if let Err(err) = settings::save(&path.0, &settings) {
         let mut message = err.to_string();
-        if let Err(restore_error) = autostart::apply(&app, previous_autostart) {
+        if let Err(restore_error) = autostart::apply(app, previous_autostart) {
             message = format!("{message} {restore_error}");
         }
         if shortcut_changed {
             // Undo to what was actually registered before, not to what the settings say.
-            if let Err(restore_error) = shortcut::restore(&app, &registered) {
+            if let Err(restore_error) = shortcut::restore(app, &registered) {
                 message = format!("{message} {restore_error}");
             }
         }
@@ -151,7 +185,6 @@ pub fn save_settings(
 
     assistant.set_config(settings::build_config(&settings));
     assistant.set_speak_replies(settings.speak_replies);
-    assistant.set_cloud_enabled(settings.cloud_enabled);
     *lock(&active.0) = SettingsSnapshot {
         settings,
         warning: None,
@@ -176,7 +209,30 @@ mod tests {
     use llm::testing::MemoryStore;
     use llm::SecretStore;
 
-    use super::{has_key, save_key};
+    use std::cell::RefCell;
+
+    use super::{has_key, save_key, switch_cloud};
+
+    /// The calls `switch_cloud` makes, with `save` returning `saved`.
+    fn switches(on: bool, saved: Result<(), String>) -> (Vec<bool>, Result<(), String>) {
+        let calls = RefCell::new(Vec::new());
+        let result = switch_cloud(on, |on| calls.borrow_mut().push(on), || saved);
+        (calls.into_inner(), result)
+    }
+
+    #[test]
+    fn turning_cloud_off_takes_effect_even_when_the_save_fails() {
+        let error = Err("Could not save.".to_string());
+        assert_eq!(switches(false, error.clone()), (vec![false], error));
+        assert_eq!(switches(false, Ok(())), (vec![false], Ok(())));
+    }
+
+    #[test]
+    fn turning_cloud_on_waits_for_a_successful_save() {
+        let error = Err("Could not save.".to_string());
+        assert_eq!(switches(true, error.clone()), (vec![], error));
+        assert_eq!(switches(true, Ok(())), (vec![true], Ok(())));
+    }
 
     #[test]
     fn a_pasted_key_is_trimmed_before_it_is_saved() {

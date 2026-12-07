@@ -16,7 +16,8 @@ use std::time::{Duration, Instant};
 
 use contracts::{Action, ActionResult, AssistantEvent, Confirmation, Intent};
 use llm::{
-    Exchange, LlmProvider, LlmReply, LlmRequest, ReplyKind, MAX_HISTORY, MAX_SENTENCE_CHARS,
+    Exchange, KeyStatus, LlmError, LlmProvider, LlmReply, LlmRequest, ReplyKind, MAX_HISTORY,
+    MAX_SENTENCE_CHARS,
 };
 use safety::Source;
 
@@ -40,6 +41,7 @@ const DECLINED_MESSAGE: &str = "Okay, I didn't open it.";
 /// turning cloud use off.
 const QUESTION_DROPPED_MESSAGE: &str = "I dropped the question, so nothing was opened.";
 const OUT_OF_IDS_MESSAGE: &str = "I can't ask any more questions until AURION restarts.";
+const NO_KEY_MESSAGE: &str = "Cloud use is on, but no Groq API key is saved. Add it in Settings.";
 
 pub(crate) struct Cloud {
     provider: Box<dyn LlmProvider>,
@@ -268,15 +270,20 @@ impl Assistant {
         self.end_question(None, HIDDEN_MESSAGE);
     }
 
-    /// `Some` if this intent should go to the model: the model to ask and the message the
-    /// user would get without it. The provider is only consulted for such a sentence.
-    pub(crate) fn model_for(&self, intent: &Intent) -> Option<(&Cloud, String)> {
+    /// `Some` if this intent should go to the model. `Ok`: the model to ask and the message
+    /// the user would get without it. `Err`: no usable key is saved, so nothing is sent; the
+    /// failure reason says so. The key store is only read for such a sentence.
+    pub(crate) fn model_for(&self, intent: &Intent) -> Option<Result<(&Cloud, String), String>> {
         let cloud = self.cloud.as_ref()?;
         if !cloud.enabled.load(Ordering::SeqCst) {
             return None;
         }
         let reason = needs_model(intent, &self.current_config())?;
-        cloud.provider.ready().then_some((cloud, reason))
+        Some(match cloud.provider.key_status() {
+            KeyStatus::Ready => Ok((cloud, reason)),
+            KeyStatus::Missing => Err(format!("{reason} {NO_KEY_MESSAGE}")),
+            KeyStatus::Unreadable => Err(format!("{reason} {}", LlmError::KeyUnreadable)),
+        })
     }
 
     /// Ask the model about `text` and finish the command with whatever it says. A suggestion
@@ -291,6 +298,10 @@ impl Assistant {
     ) -> ActionResult {
         let sentence: String = text.chars().take(MAX_SENTENCE_CHARS).collect();
         let mark = cloud.on_mark();
+        // Turned off since the model was chosen: nothing is sent.
+        if !cloud.still_on(mark) {
+            return self.drop_after_off(text, intent, generation);
+        }
         let (request, epoch) = self.request_for(cloud, sentence);
         let reply = cloud.provider.ask(&request);
         let audit = |outcome: &ActionResult, decision: &str| {
@@ -324,7 +335,7 @@ impl Assistant {
         };
         let exchange = Exchange {
             user: request.sentence,
-            reply: reply.raw.clone(),
+            reply: reply.history_text(),
             outcome: "shown",
         };
         let command = Command {

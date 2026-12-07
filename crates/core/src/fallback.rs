@@ -21,7 +21,7 @@ pub fn needs_model(intent: &Intent, cfg: &SafetyConfig) -> Option<String> {
     let refusal = || safety::validate(intent, cfg).err();
     let reason = match intent {
         Intent::Unknown { raw } => {
-            return (!raw.is_empty() && !means_cancel(raw))
+            return (!raw.is_empty() && !means_cancel(raw) && !is_lone_reply(raw))
                 .then(|| NOT_UNDERSTOOD_MESSAGE.to_string());
         }
         // Fails only for a name that is neither an app nor a site.
@@ -59,6 +59,16 @@ fn means_cancel(text: &str) -> bool {
             words.as_slice(),
             ["cancel" | "stop" | "nevermind", ..] | ["never", "mind", ..]
         )
+}
+
+/// A lone "yes", "no", "ok" or "okay", ignoring case and surrounding punctuation: most likely
+/// meant for a question, which only the Yes and No buttons can answer, so it is never sent.
+pub(crate) fn is_lone_reply(text: &str) -> bool {
+    let word = text
+        .trim()
+        .trim_matches(|c: char| !c.is_alphanumeric())
+        .to_lowercase();
+    matches!(word.as_str(), "yes" | "no" | "ok" | "okay")
 }
 
 /// A model's `open_*` reply as an [`Intent`]. `Err` is the refusal message.
@@ -381,8 +391,28 @@ mod tests {
     }
 
     #[test]
+    fn a_lone_yes_no_or_ok_stays_local() {
+        for sentence in ["yes", "No", "OK", "okay.", " Yes! ", "\"no\"", "...ok?"] {
+            assert_eq!(asked(sentence), None, "{sentence}");
+            assert!(is_lone_reply(sentence), "{sentence}");
+        }
+        for sentence in [
+            "yes please",
+            "ok google",
+            "no way",
+            "yesterday",
+            "okay then",
+            "o k",
+        ] {
+            assert!(!is_lone_reply(sentence), "{sentence}");
+        }
+    }
+
+    #[test]
     fn longer_or_different_sentences_are_still_asked() {
         let cases = [
+            "yes please open my downloads",
+            "ok google",
             "stop windows from updating how",
             "cancel my meeting tomorrow",
             "never mind the weather today",

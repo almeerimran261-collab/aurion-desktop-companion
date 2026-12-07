@@ -8,6 +8,8 @@ use crate::LlmError;
 pub const MAX_ANSWER_CHARS: usize = 2000;
 /// Action values longer than this many characters are refused.
 pub const MAX_VALUE_CHARS: usize = 2000;
+/// A reply's value is cut to this many characters when it is kept in the history.
+pub const MAX_HISTORY_VALUE_CHARS: usize = 1000;
 
 /// What the model wants AURION to do with `value`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,8 +47,18 @@ impl ReplyKind {
 pub struct LlmReply {
     pub kind: ReplyKind,
     pub value: String,
-    /// The JSON exactly as the model wrote it, kept for the history.
-    pub raw: String,
+}
+
+impl LlmReply {
+    /// The reply as it is kept in the history: `kind` and `value` written again as JSON, with
+    /// `value` cut to `MAX_HISTORY_VALUE_CHARS` characters, so the history stays small.
+    pub fn history_text(&self) -> String {
+        let value = match self.value.char_indices().nth(MAX_HISTORY_VALUE_CHARS) {
+            Some((end, _)) => &self.value[..end],
+            None => &self.value,
+        };
+        serde_json::json!({ "kind": self.kind.name(), "value": value }).to_string()
+    }
 }
 
 #[derive(Deserialize)]
@@ -80,9 +92,5 @@ pub fn parse_reply(content: &str) -> Result<LlmReply, LlmError> {
     if value.trim().is_empty() {
         return Err(LlmError::BadReply);
     }
-    Ok(LlmReply {
-        kind,
-        value,
-        raw: content.to_string(),
-    })
+    Ok(LlmReply { kind, value })
 }

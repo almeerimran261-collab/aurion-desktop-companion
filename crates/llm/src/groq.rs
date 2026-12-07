@@ -11,7 +11,8 @@ use reqwest::redirect::Policy;
 use serde_json::Value;
 
 use crate::{
-    clean_key, parse_reply, request_body, LlmError, LlmProvider, LlmReply, LlmRequest, SecretStore,
+    clean_key, parse_reply, request_body, KeyStatus, LlmError, LlmProvider, LlmReply, LlmRequest,
+    SecretStore,
 };
 
 const ENDPOINT: &str = "https://api.groq.com/openai/v1/chat/completions";
@@ -51,8 +52,12 @@ impl Groq {
 }
 
 impl LlmProvider for Groq {
-    fn ready(&self) -> bool {
-        matches!(self.secrets.get(), Ok(Some(_)))
+    fn key_status(&self) -> KeyStatus {
+        match self.secrets.get() {
+            Ok(Some(key)) if clean_key(&key).is_ok() => KeyStatus::Ready,
+            Ok(Some(_)) | Err(_) => KeyStatus::Unreadable,
+            Ok(None) => KeyStatus::Missing,
+        }
     }
 
     /// Must not be called on an async runtime thread.
@@ -87,6 +92,7 @@ impl LlmProvider for Groq {
         match response.status().as_u16() {
             200..=299 => read_reply(response),
             401 | 403 => Err(LlmError::BadKey),
+            413 => Err(LlmError::TooLarge),
             429 => Err(LlmError::RateLimited),
             status => Err(LlmError::Server(status)),
         }

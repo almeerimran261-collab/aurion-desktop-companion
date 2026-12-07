@@ -8,7 +8,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use llm::testing::MemoryStore;
-use llm::{Groq, LlmError, LlmProvider, LlmRequest, ReplyKind, SecretStore};
+use llm::{Groq, KeyStatus, LlmError, LlmProvider, LlmRequest, ReplyKind, SecretStore};
 
 const KEY: &str = "test-key";
 const OK_BODY: &str =
@@ -102,7 +102,7 @@ fn ask_server(status_line: &str, extra_headers: &str, body: &str) -> LlmError {
 fn success_returns_the_parsed_reply_and_sends_the_key() {
     let (url, handle) = serve("200 OK", "Content-Type: application/json\r\n", OK_BODY);
     let groq = groq_at(url, Duration::from_secs(5));
-    assert!(groq.ready());
+    assert_eq!(groq.key_status(), KeyStatus::Ready);
 
     let reply = groq.ask(&request()).unwrap();
     assert_eq!(
@@ -127,6 +127,7 @@ fn statuses_map_to_errors() {
         ("401 Unauthorized", LlmError::BadKey),
         ("403 Forbidden", LlmError::BadKey),
         ("429 Too Many Requests", LlmError::RateLimited),
+        ("413 Payload Too Large", LlmError::TooLarge),
         ("500 Internal Server Error", LlmError::Server(500)),
         ("400 Bad Request", LlmError::Server(400)),
     ] {
@@ -217,21 +218,21 @@ impl SecretStore for BrokenStore {
 }
 
 /// Asks with `secrets` and checks that the server was never contacted.
-fn ask_without_a_request(secrets: Arc<dyn SecretStore>) -> (bool, LlmError) {
+fn ask_without_a_request(secrets: Arc<dyn SecretStore>) -> (KeyStatus, LlmError) {
     let (listener, url) = listen();
     listener.set_nonblocking(true).unwrap();
     let groq = Groq::with_endpoint(secrets, url, Duration::from_secs(1));
-    let ready = groq.ready();
+    let status = groq.key_status();
     let error = groq.ask(&request()).unwrap_err();
     assert_eq!(listener.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
-    (ready, error)
+    (status, error)
 }
 
 #[test]
-fn no_key_means_not_ready_and_bad_key_without_a_request() {
+fn no_key_means_missing_and_bad_key_without_a_request() {
     assert_eq!(
         ask_without_a_request(store(None)),
-        (false, LlmError::BadKey)
+        (KeyStatus::Missing, LlmError::BadKey)
     );
 }
 
@@ -245,7 +246,7 @@ break",
     ] {
         assert_eq!(
             ask_without_a_request(store(Some(saved))),
-            (true, LlmError::KeyUnreadable),
+            (KeyStatus::Unreadable, LlmError::KeyUnreadable),
             "{saved:?}"
         );
     }
@@ -255,7 +256,7 @@ break",
 fn a_store_that_cannot_be_read_is_unreadable_and_sends_nothing() {
     assert_eq!(
         ask_without_a_request(Arc::new(BrokenStore)),
-        (false, LlmError::KeyUnreadable)
+        (KeyStatus::Unreadable, LlmError::KeyUnreadable)
     );
 }
 

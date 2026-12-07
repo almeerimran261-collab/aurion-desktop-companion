@@ -11,7 +11,7 @@ use actions::OsAdapter;
 use aurion_core::{Assistant, KnownFolders};
 use contracts::{ActionResult, AssistantEvent, AssistantState, Confirmation};
 use llm::testing::{reply, FakeProvider};
-use llm::{Exchange, LlmError, LlmReply, ReplyKind};
+use llm::{Exchange, KeyStatus, LlmError, LlmReply, ReplyKind};
 use safety::{AuditLog, SafetyConfig};
 use voice::testing::FakeTts;
 use voice::{TtsEngine, VoiceError};
@@ -19,6 +19,9 @@ use voice::{TtsEngine, VoiceError};
 const NOT_UNDERSTOOD: &str = "I didn't understand that. Try \"open notepad\", \"open folder D:\\work\" or \"go to github.com\".";
 const DROPPED: &str = "Cancelled, so I ignored Groq's reply.";
 const CLOUD_OFF: &str = "Cloud use was turned off, so I ignored Groq's reply.";
+const NO_KEY: &str = "Cloud use is on, but no Groq API key is saved. Add it in Settings.";
+const KEY_UNREADABLE: &str = "I couldn't read your API key. Save it again in Settings.";
+const USE_BUTTONS: &str = "Use the Yes or No buttons.";
 
 #[derive(Clone, Default)]
 struct MockOs {
@@ -184,20 +187,55 @@ fn with_cloud_off_nothing_is_asked() {
 }
 
 #[test]
-fn without_a_key_nothing_is_asked() {
-    let f = fixture(Vec::new());
-    f.provider.set_ready(false);
+fn without_a_usable_key_nothing_is_sent_and_the_reason_says_why() {
+    for (status, why) in [
+        (KeyStatus::Missing, NO_KEY),
+        (KeyStatus::Unreadable, KEY_UNREADABLE),
+    ] {
+        let f = fixture(Vec::new());
+        f.provider.set_key_status(status);
 
-    let result = f.assistant.submit("what is the weather");
+        let unknown = f.assistant.submit("what is the weather");
+        let banana = f.assistant.submit("open banana");
 
-    assert_eq!(result, failed(NOT_UNDERSTOOD));
-    assert!(f.provider.requests().is_empty());
-    assert_eq!(audit_lines(&f.audit_path)[0]["source"], "rules");
+        assert_eq!(
+            unknown,
+            failed(format!("{NOT_UNDERSTOOD} {why}")),
+            "{status:?}"
+        );
+        assert_eq!(
+            banana,
+            failed(format!("I don't know an app called \"banana\". {why}")),
+            "{status:?}"
+        );
+        assert_eq!(finished(&f.events), [unknown, banana], "{status:?}");
+        assert_eq!(f.assistant.state(), AssistantState::Error);
+        assert!(f.provider.requests().is_empty(), "{status:?}");
+        assert!(audit_lines(&f.audit_path)
+            .iter()
+            .all(|line| line["source"] == "rules" && line["decision"].is_null()));
+    }
+}
+
+#[test]
+fn with_cloud_off_a_missing_key_changes_nothing() {
+    let f = fixture_off(FakeProvider::new(Vec::new()));
+    f.provider.set_key_status(KeyStatus::Missing);
+
+    assert_eq!(
+        f.assistant.submit("what is the weather"),
+        failed(NOT_UNDERSTOOD)
+    );
 }
 
 #[test]
 fn built_in_commands_are_never_asked() {
     let f = fixture(Vec::new());
+    let key_reads = Arc::new(AtomicUsize::new(0));
+    let reads = Arc::clone(&key_reads);
+    f.provider.on_key_status(move || {
+        reads.fetch_add(1, Ordering::SeqCst);
+    });
 
     let result = f.assistant.submit("open notepad");
 
@@ -214,9 +252,80 @@ fn built_in_commands_are_never_asked() {
         f.assistant.submit(text);
     }
     assert!(f.provider.requests().is_empty());
+    assert_eq!(
+        key_reads.load(Ordering::SeqCst),
+        0,
+        "the key is not even read"
+    );
     assert!(audit_lines(&f.audit_path)
         .iter()
         .all(|line| line["source"] == "rules" && line["decision"].is_null()));
+}
+
+#[test]
+fn a_lone_yes_or_no_is_never_sent() {
+    let f = fixture(Vec::new());
+    for text in ["yes", "No", "OK", "okay.", " Yes! ", "\"ok\""] {
+        f.assistant.start_listening().unwrap();
+        assert_eq!(
+            f.assistant.submit_voice(text),
+            failed(NOT_UNDERSTOOD),
+            "{text}"
+        );
+        assert_eq!(f.assistant.submit(text), failed(NOT_UNDERSTOOD), "{text}");
+    }
+    assert!(f.provider.requests().is_empty());
+}
+
+#[test]
+fn a_typed_yes_drops_the_question_and_runs_nothing() {
+    for text in ["yes", "No.", "Okay", "ok!"] {
+        let f = fixture(vec![suggestion(ReplyKind::OpenApp, "notepad")]);
+        let question = ask(&f);
+
+        let result = f.assistant.submit(text);
+
+        assert_eq!(result, failed(USE_BUTTONS), "{text}");
+        assert_eq!(finished(&f.events), [result], "{text}");
+        assert_eq!(f.provider.requests().len(), 1, "{text}");
+        assert_eq!(f.assistant.confirm(question.id), failed(NO_LONGER_OPEN));
+        assert!(os_calls(&f).is_empty(), "{text}");
+        assert_eq!(decisions(&f), ["dropped", ""], "{text}");
+    }
+}
+
+#[test]
+fn the_reply_kept_in_the_history_is_cut() {
+    let long = "\u{e9}".repeat(2000);
+    let f = fixture(answers(&[&long, "ok"]));
+
+    assert_eq!(f.assistant.submit("tell me a lot"), answered(&long));
+    f.assistant.submit("and again");
+
+    let requests = f.provider.requests();
+    let kept: serde_json::Value = serde_json::from_str(&requests[1].history[0].reply).unwrap();
+    assert_eq!(kept["kind"], "answer");
+    assert_eq!(kept["value"].as_str().unwrap(), "\u{e9}".repeat(1000));
+}
+
+#[test]
+fn cloud_turned_off_before_sending_sends_nothing() {
+    let f = fixture(Vec::new());
+    let assistant = Arc::downgrade(&f.assistant);
+    // Turned off after the checks that chose the model, before anything is sent.
+    f.provider.on_key_status(move || {
+        if let Some(assistant) = assistant.upgrade() {
+            assistant.set_cloud_enabled(false);
+        }
+    });
+
+    let result = f.assistant.submit("what is the weather");
+
+    assert_eq!(result, failed(CLOUD_OFF));
+    assert!(f.provider.requests().is_empty());
+    assert_eq!(finished(&f.events), [failed(CLOUD_OFF)]);
+    assert_eq!(f.assistant.state(), AssistantState::Idle);
+    assert_eq!(decisions(&f), ["dropped"]);
 }
 
 #[test]
@@ -299,6 +408,7 @@ fn failures_are_reported_honestly() {
         LlmError::Offline,
         LlmError::BadKey,
         LlmError::RateLimited,
+        LlmError::TooLarge,
         LlmError::Server(503),
         LlmError::Timeout,
         LlmError::BadReply,
@@ -847,7 +957,7 @@ fn history_is_capped_cleared_and_skips_built_ins() {
         requests.last().unwrap().history[0],
         Exchange {
             user: "question 2".into(),
-            reply: reply(ReplyKind::Answer, "a").raw,
+            reply: reply(ReplyKind::Answer, "a").history_text(),
             outcome: "shown",
         }
     );

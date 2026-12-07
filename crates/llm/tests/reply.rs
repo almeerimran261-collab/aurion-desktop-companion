@@ -1,4 +1,6 @@
-use llm::{parse_reply, LlmError, ReplyKind, MAX_ANSWER_CHARS, MAX_VALUE_CHARS};
+use llm::{
+    parse_reply, LlmError, ReplyKind, MAX_ANSWER_CHARS, MAX_HISTORY_VALUE_CHARS, MAX_VALUE_CHARS,
+};
 
 #[test]
 fn parses_each_kind() {
@@ -11,10 +13,8 @@ fn parses_each_kind() {
     ] {
         let content = format!(r#"{{"kind":"{name}","value":"x"}}"#);
         let reply = parse_reply(&content).unwrap();
-        assert_eq!(
-            (reply.kind, reply.value.as_str(), reply.raw.as_str()),
-            (kind, "x", content.as_str())
-        );
+        assert_eq!((reply.kind, reply.value.as_str()), (kind, "x"));
+        assert_eq!(reply.history_text(), content);
     }
 }
 
@@ -79,7 +79,7 @@ fn error_messages_are_exact() {
         ),
         (
             LlmError::RateLimited,
-            "Groq's free limit is used up for now. Try again later.",
+            "Groq's rate limit was reached. Try again later.",
         ),
         (
             LlmError::Server(503),
@@ -88,10 +88,35 @@ fn error_messages_are_exact() {
         (LlmError::Timeout, "Groq took too long to answer."),
         (LlmError::BadReply, "Groq sent a reply I couldn't use."),
         (
+            LlmError::TooLarge,
+            "That was too much for Groq. Press Clear chat and try again.",
+        ),
+        (
             LlmError::KeyUnreadable,
             "I couldn't read your API key. Save it again in Settings.",
         ),
     ] {
         assert_eq!(error.to_string(), message);
     }
+}
+
+#[test]
+fn the_history_keeps_kind_and_a_cut_value_as_valid_json() {
+    // The model's own spacing is not kept, and the value is cut by characters.
+    let long = "\u{e9}".repeat(MAX_ANSWER_CHARS);
+    let reply = parse_reply(&format!(r#"{{ "kind" : "answer", "value" : "{long}" }}"#)).unwrap();
+
+    let text = reply.history_text();
+
+    let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(json.as_object().unwrap().len(), 2);
+    assert_eq!(json["kind"], "answer");
+    let value = json["value"].as_str().unwrap();
+    assert_eq!(MAX_HISTORY_VALUE_CHARS, 1000);
+    assert_eq!(value.chars().count(), MAX_HISTORY_VALUE_CHARS);
+    assert!(long.starts_with(value));
+
+    // Quotes and backslashes stay valid JSON.
+    let odd = parse_reply(r#"{"kind":"open_file","value":"Documents\\\"a\".txt"}"#).unwrap();
+    assert_eq!(parse_reply(&odd.history_text()), Ok(odd));
 }

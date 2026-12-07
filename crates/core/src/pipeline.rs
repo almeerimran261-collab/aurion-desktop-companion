@@ -18,11 +18,14 @@ use safety::{AuditEntry, AuditLog, SafetyConfig, Source};
 use voice::TtsEngine;
 
 use crate::cloud::{Cloud, Pending, CONFIRM_TIMEOUT};
+use crate::fallback::is_lone_reply;
 use crate::state::{StateInput, StateMachine, TransitionError};
 
 const AUDIT_INPUT_MAX_CHARS: usize = 1000;
 const BUSY_MESSAGE: &str = "I'm busy with another command. Try again in a moment.";
 const NOT_LISTENING_MESSAGE: &str = "I'm not listening. Hold the talk key and try again.";
+/// A typed "yes" or "no" that dropped an open question: only the buttons answer it.
+const USE_BUTTONS_MESSAGE: &str = "Use the Yes or No buttons.";
 pub(crate) const NOT_UNDERSTOOD_MESSAGE: &str = "I didn't understand that. Try \"open notepad\", \"open folder D:\\work\" or \"go to github.com\".";
 
 pub type EventSink = Box<dyn Fn(AssistantEvent) + Send + Sync>;
@@ -145,6 +148,7 @@ impl Assistant {
             });
             (changes, dropped, begin(&mut inner))
         };
+        let dropped_question = dropped.is_some();
         if let Some(pending) = dropped {
             self.stop_speech();
             self.settle_dropped(pending);
@@ -154,7 +158,9 @@ impl Assistant {
         }
 
         match began {
-            Ok((began, generation)) => self.process(text, began, generation, false),
+            Ok((began, generation)) => {
+                self.process(text, began, generation, false, dropped_question)
+            }
             Err(_) => self.reject(text, BUSY_MESSAGE),
         }
     }
@@ -215,7 +221,7 @@ impl Assistant {
     /// open: speech can never answer a question, and listening again would have dropped it.
     pub fn submit_voice(&self, text: &str) -> ActionResult {
         match self.begin_from_listening() {
-            Ok((began, generation)) => self.process(text, began, generation, true),
+            Ok((began, generation)) => self.process(text, began, generation, true, false),
             Err(AssistantState::Processing | AssistantState::Speaking) => {
                 self.reject(text, BUSY_MESSAGE)
             }
@@ -270,17 +276,35 @@ impl Assistant {
     }
 
     /// The shared tail of `submit` and `submit_voice`, once the command owns the state.
-    fn process(&self, text: &str, began: Change, generation: u64, voice: bool) -> ActionResult {
+    /// `dropped_question`: starting this command dropped an open question.
+    fn process(
+        &self,
+        text: &str,
+        began: Change,
+        generation: u64,
+        voice: bool,
+        dropped_question: bool,
+    ) -> ActionResult {
         (self.emit)(AssistantEvent::CommandReceived {
             text: text.to_string(),
         });
         self.emit_change(began);
 
         let intent = router::parse(text);
-        if let Some(model) = self.model_for(&intent) {
-            return self.ask_model(model, text, &intent, generation, voice);
+        // A typed "yes" does not answer the question it dropped, and is never sent.
+        if dropped_question && is_lone_reply(text) {
+            let result = ActionResult::Failed {
+                reason: USE_BUTTONS_MESSAGE.into(),
+            };
+            self.record_audit(text, &intent, &result);
+            return self.finish(generation, &intent, result, voice);
         }
-        let result = self.run(&intent);
+        let result = match self.model_for(&intent) {
+            Some(Ok(model)) => return self.ask_model(model, text, &intent, generation, voice),
+            // The model would have been asked, but no usable key is saved: nothing is sent.
+            Some(Err(reason)) => ActionResult::Failed { reason },
+            None => self.run(&intent),
+        };
         self.record_audit(text, &intent, &result);
         self.finish(generation, &intent, result, voice)
     }

@@ -2,11 +2,10 @@
 //! Windows Credential Manager.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
-use crate::{LlmError, LlmProvider, LlmReply, LlmRequest, ReplyKind, SecretStore};
+use crate::{KeyStatus, LlmError, LlmProvider, LlmReply, LlmRequest, ReplyKind, SecretStore};
 
 /// TEST DOUBLE: a `SecretStore` that keeps the key in memory only.
 #[derive(Default)]
@@ -35,9 +34,10 @@ pub fn reply(kind: ReplyKind, value: &str) -> LlmReply {
     LlmReply {
         kind,
         value: value.to_string(),
-        raw: serde_json::json!({ "kind": kind.name(), "value": value }).to_string(),
     }
 }
+
+type Hook = Arc<dyn Fn() + Send + Sync>;
 
 /// TEST DOUBLE: an `LlmProvider` that hands out canned results in order and
 /// records every request. Clones share the same state, so a test can keep one
@@ -50,7 +50,8 @@ pub struct FakeProvider {
 struct Inner {
     results: Mutex<VecDeque<Result<LlmReply, LlmError>>>,
     requests: Mutex<Vec<LlmRequest>>,
-    ready: AtomicBool,
+    key_status: Mutex<KeyStatus>,
+    on_key_status: Mutex<Option<Hook>>,
     gate: Option<Arc<GateState>>,
 }
 
@@ -74,7 +75,8 @@ impl FakeProvider {
             inner: Arc::new(Inner {
                 results: Mutex::new(results.into()),
                 requests: Mutex::new(Vec::new()),
-                ready: AtomicBool::new(true),
+                key_status: Mutex::new(KeyStatus::Ready),
+                on_key_status: Mutex::new(None),
                 gate,
             }),
         }
@@ -85,15 +87,24 @@ impl FakeProvider {
         self.inner.requests.lock().unwrap().clone()
     }
 
-    /// What `ready` returns from now on. It starts as `true`.
-    pub fn set_ready(&self, ready: bool) {
-        self.inner.ready.store(ready, Ordering::SeqCst);
+    /// What `key_status` returns from now on. It starts as `Ready`.
+    pub fn set_key_status(&self, status: KeyStatus) {
+        *self.inner.key_status.lock().unwrap() = status;
+    }
+
+    /// Run `hook` every time `key_status` is called, before it returns.
+    pub fn on_key_status(&self, hook: impl Fn() + Send + Sync + 'static) {
+        *self.inner.on_key_status.lock().unwrap() = Some(Arc::new(hook));
     }
 }
 
 impl LlmProvider for FakeProvider {
-    fn ready(&self) -> bool {
-        self.inner.ready.load(Ordering::SeqCst)
+    fn key_status(&self) -> KeyStatus {
+        let hook = self.inner.on_key_status.lock().unwrap().clone();
+        if let Some(hook) = hook {
+            hook();
+        }
+        *self.inner.key_status.lock().unwrap()
     }
 
     fn ask(&self, request: &LlmRequest) -> Result<LlmReply, LlmError> {

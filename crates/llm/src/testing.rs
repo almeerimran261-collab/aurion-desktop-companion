@@ -1,11 +1,34 @@
-//! Test doubles for the llm crate. Nothing here touches the network.
+//! Test doubles for the llm crate. Nothing here touches the network or the
+//! Windows Credential Manager.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
-use crate::{LlmError, LlmProvider, LlmReply, LlmRequest, ReplyKind};
+use crate::{LlmError, LlmProvider, LlmReply, LlmRequest, ReplyKind, SecretStore};
+
+/// TEST DOUBLE: a `SecretStore` that keeps the key in memory only.
+#[derive(Default)]
+pub struct MemoryStore {
+    key: Mutex<Option<String>>,
+}
+
+impl SecretStore for MemoryStore {
+    fn get(&self) -> Result<Option<String>, String> {
+        Ok(self.key.lock().unwrap().clone())
+    }
+
+    fn set(&self, key: &str) -> Result<(), String> {
+        *self.key.lock().unwrap() = Some(key.to_string());
+        Ok(())
+    }
+
+    fn delete(&self) -> Result<(), String> {
+        *self.key.lock().unwrap() = None;
+        Ok(())
+    }
+}
 
 /// A reply as `parse_reply` would return it for the model writing `value`.
 pub fn reply(kind: ReplyKind, value: &str) -> LlmReply {

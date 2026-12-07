@@ -61,7 +61,10 @@ impl KnownFolders {
             for part in rest.split(SEPARATORS) {
                 // Windows ignores trailing dots and spaces, so ".. " is "..". Trimming them
                 // leaves nothing of "", "." and "..". A colon is a drive or an NTFS stream.
-                if part.trim_end_matches(['.', ' ']).is_empty() || part.contains(':') {
+                if part.trim_end_matches(['.', ' ']).is_empty()
+                    || part.contains(':')
+                    || is_device_name(part)
+                {
                     return Err(refused());
                 }
                 path.push(part);
@@ -72,6 +75,28 @@ impl KnownFolders {
 }
 
 const SEPARATORS: [char; 2] = ['\\', '/'];
+
+/// Whether Windows may take `part` for a device rather than a file. An extension does not
+/// help: "NUL.txt" can still mean the device.
+fn is_device_name(part: &str) -> bool {
+    let trimmed = part.trim_end_matches(['.', ' ']);
+    let stem = trimmed.split('.').next().unwrap_or(trimmed);
+    let stem = stem.trim_end_matches(' ').to_ascii_uppercase();
+    if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") {
+        return true;
+    }
+    let Some(port) = stem
+        .strip_prefix("COM")
+        .or_else(|| stem.strip_prefix("LPT"))
+    else {
+        return false;
+    };
+    let mut chars = port.chars();
+    matches!(
+        (chars.next(), chars.next()),
+        (Some('0'..='9' | '\u{b9}' | '\u{b2}' | '\u{b3}'), None)
+    )
+}
 
 fn capitalised(name: &str) -> String {
     let mut chars = name.chars();
@@ -135,6 +160,56 @@ mod tests {
                 folders().expand(value),
                 Err("That isn't a safe path inside Documents.".to_string()),
                 "{value}"
+            );
+        }
+    }
+
+    #[test]
+    fn device_names_are_refused() {
+        let mut names: Vec<String> = ["CON", "PRN", "AUX", "NUL", "con", "Nul"]
+            .map(String::from)
+            .to_vec();
+        for port in ["COM", "lpt"] {
+            for number in "0123456789\u{b9}\u{b2}\u{b3}".chars() {
+                names.push(format!("{port}{number}"));
+            }
+        }
+        for name in names {
+            let values = [
+                format!("Documents\\{name}"),
+                format!("Documents\\{name}.txt"),
+                format!("Documents\\{name} .tar.gz"),
+                format!("Documents\\{name}. "),
+                format!("Documents/{name}/report.txt"),
+            ];
+            for value in values {
+                assert_eq!(
+                    folders().expand(&value),
+                    Err("That isn't a safe path inside Documents.".to_string()),
+                    "{value}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn names_that_only_resemble_devices_are_allowed() {
+        let names = [
+            "console.txt",
+            "CONTRACT.pdf",
+            "com.txt",
+            "COM10",
+            "LPT\u{2074}",
+            "nul_report.txt",
+            "report.con",
+            "my.aux.txt",
+            " CON",
+        ];
+        for name in names {
+            assert_eq!(
+                folders().expand(&format!("Documents\\{name}")),
+                Ok(format!("D:\\OneDrive\\Documents\\{name}")),
+                "{name}"
             );
         }
     }

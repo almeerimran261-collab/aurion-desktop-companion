@@ -21,7 +21,8 @@ pub fn needs_model(intent: &Intent, cfg: &SafetyConfig) -> Option<String> {
     let refusal = || safety::validate(intent, cfg).err();
     let reason = match intent {
         Intent::Unknown { raw } => {
-            return (!raw.is_empty()).then(|| NOT_UNDERSTOOD_MESSAGE.to_string());
+            return (!raw.is_empty() && !means_cancel(raw))
+                .then(|| NOT_UNDERSTOOD_MESSAGE.to_string());
         }
         // Fails only for a name that is neither an app nor a site.
         Intent::OpenApp { .. } => refusal(),
@@ -39,6 +40,25 @@ pub fn needs_model(intent: &Intent, cfg: &SafetyConfig) -> Option<String> {
         Intent::OpenFolder { .. } | Intent::OpenFile { .. } | Intent::Cancel => None,
     };
     reason.map(|err| err.to_string())
+}
+
+/// A short sentence such as "Stop it." or "never mind that": the router only knows the exact
+/// words, but someone trying to call it off must not have the sentence sent anywhere.
+fn means_cancel(text: &str) -> bool {
+    let words: Vec<String> = text
+        .split_whitespace()
+        .map(|word| {
+            word.trim_matches(|c: char| !c.is_alphanumeric())
+                .to_lowercase()
+        })
+        .filter(|word| !word.is_empty())
+        .collect();
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    words.len() <= 3
+        && matches!(
+            words.as_slice(),
+            ["cancel" | "stop" | "nevermind", ..] | ["never", "mind", ..]
+        )
 }
 
 /// A model's `open_*` reply as an [`Intent`]. `Err` is the refusal message.
@@ -74,13 +94,41 @@ pub fn suggested_intent(reply: &LlmReply, folders: &KnownFolders) -> Result<Inte
     })
 }
 
-/// Control characters, zero-width characters and bidirectional formatting.
+/// Characters other than controls that show as nothing, change how their neighbours are
+/// shown, or have no agreed appearance (private use).
+const HIDDEN_RANGES: &[(char, char)] = &[
+    ('\u{00AD}', '\u{00AD}'),    // soft hyphen
+    ('\u{034F}', '\u{034F}'),    // combining grapheme joiner
+    ('\u{0600}', '\u{0605}'),    // Arabic number signs
+    ('\u{061C}', '\u{061C}'),    // Arabic letter mark
+    ('\u{06DD}', '\u{06DD}'),    // Arabic end of ayah
+    ('\u{070F}', '\u{070F}'),    // Syriac abbreviation mark
+    ('\u{08E2}', '\u{08E2}'),    // Arabic disputed end of ayah
+    ('\u{115F}', '\u{1160}'),    // Hangul fillers
+    ('\u{17B4}', '\u{17B5}'),    // Khmer inherent vowels
+    ('\u{180B}', '\u{180F}'),    // Mongolian selectors
+    ('\u{200B}', '\u{200F}'),    // zero width and direction marks
+    ('\u{2028}', '\u{202E}'),    // line separators and direction embedding
+    ('\u{2060}', '\u{206F}'),    // invisible operators and direction isolates
+    ('\u{3164}', '\u{3164}'),    // Hangul filler
+    ('\u{E000}', '\u{F8FF}'),    // private use
+    ('\u{FE00}', '\u{FE0F}'),    // variation selectors
+    ('\u{FEFF}', '\u{FEFF}'),    // byte order mark
+    ('\u{FFA0}', '\u{FFA0}'),    // halfwidth Hangul filler
+    ('\u{FFF0}', '\u{FFFB}'),    // specials
+    ('\u{110BD}', '\u{110BD}'),  // Kaithi number sign
+    ('\u{13430}', '\u{1343F}'),  // Egyptian hieroglyph controls
+    ('\u{1BCA0}', '\u{1BCA3}'),  // shorthand controls
+    ('\u{1D173}', '\u{1D17A}'),  // musical controls
+    ('\u{E0000}', '\u{E0FFF}'),  // tags and more variation selectors
+    ('\u{F0000}', '\u{10FFFD}'), // private use planes
+];
+
 fn is_hidden(c: char) -> bool {
     c.is_control()
-        || matches!(
-            c,
-            '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}'
-        )
+        || HIDDEN_RANGES
+            .iter()
+            .any(|&(first, last)| (first..=last).contains(&c))
 }
 
 #[cfg(test)]
@@ -202,6 +250,150 @@ mod tests {
             suggest(ReplyKind::OpenFile, "Documents\\\u{202E}fdp.exe"),
             Err(REFUSED.to_string())
         );
+    }
+
+    #[test]
+    fn every_invisible_or_private_range_is_refused_at_both_ends() {
+        let ranges = [
+            (0x00AD, 0x00AD),
+            (0x034F, 0x034F),
+            (0x0600, 0x0605),
+            (0x061C, 0x061C),
+            (0x06DD, 0x06DD),
+            (0x070F, 0x070F),
+            (0x08E2, 0x08E2),
+            (0x115F, 0x1160),
+            (0x17B4, 0x17B5),
+            (0x180B, 0x180F),
+            (0x200B, 0x200F),
+            (0x2028, 0x202E),
+            (0x2060, 0x206F),
+            (0x3164, 0x3164),
+            (0xE000, 0xF8FF),
+            (0xFE00, 0xFE0F),
+            (0xFEFF, 0xFEFF),
+            (0xFFA0, 0xFFA0),
+            (0xFFF0, 0xFFFB),
+            (0x110BD, 0x110BD),
+            (0x13430, 0x1343F),
+            (0x1BCA0, 0x1BCA3),
+            (0x1D173, 0x1D17A),
+            (0xE0000, 0xE0FFF),
+            (0xF0000, 0x10FFFD),
+        ];
+        for (first, last) in ranges {
+            for code in [first, last] {
+                let c = char::from_u32(code).unwrap();
+                assert_eq!(
+                    suggest(ReplyKind::OpenFile, &format!("Documents\\a{c}.txt")),
+                    Err(REFUSED.to_string()),
+                    "U+{code:04X}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn neighbours_of_the_refused_ranges_are_accepted() {
+        let neighbours = [
+            '\u{AC}',
+            '\u{AE}',
+            '\u{34E}',
+            '\u{350}',
+            '\u{5FF}',
+            '\u{606}',
+            '\u{61B}',
+            '\u{61D}',
+            '\u{6DE}',
+            '\u{710}',
+            '\u{1161}',
+            '\u{17B6}',
+            '\u{180A}',
+            '\u{1810}',
+            '\u{200A}',
+            '\u{2010}',
+            '\u{2027}',
+            '\u{202F}',
+            '\u{2070}',
+            '\u{3163}',
+            '\u{3165}',
+            '\u{F900}',
+            '\u{FE10}',
+            '\u{FF9F}',
+            '\u{FFA1}',
+            '\u{FFFC}',
+            '\u{1D17B}',
+        ];
+        for c in neighbours {
+            assert!(
+                suggest(ReplyKind::OpenFile, &format!("Documents\\a{c}b.txt")).is_ok(),
+                "U+{:04X}",
+                u32::from(c)
+            );
+        }
+    }
+
+    #[test]
+    fn ordinary_text_in_other_scripts_is_accepted() {
+        let names = [
+            "Caf\u{e9} r\u{e9}sum\u{e9}.pdf",
+            // The same accent as a combining mark.
+            "Cafe\u{301}.pdf",
+            "Z\u{fc}rich \u{e5}\u{f1}.txt",
+            // Arabic, with vowel marks.
+            "\u{645}\u{64E}\u{644}\u{64E}\u{641}\u{651}.pdf",
+            // Urdu.
+            "\u{627}\u{631}\u{62F}\u{648} \u{6A9}\u{6CC} \u{641}\u{627}\u{626}\u{644}\u{6D4}.txt",
+            // Chinese, Japanese and Korean.
+            "\u{6587}\u{4EF6}\u{3002}.txt",
+            "\u{30EC}\u{30DD}\u{30FC}\u{30C8}\u{3068}.txt",
+            "\u{BCF4}\u{ACE0}\u{C11C}.txt",
+        ];
+        for name in names {
+            assert_eq!(
+                suggest(ReplyKind::OpenFile, &format!("Documents\\{name}")),
+                Ok(Intent::OpenFile {
+                    path: format!("D:\\OneDrive\\Documents\\{name}"),
+                }),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_short_sentence_meant_as_cancel_stays_local() {
+        let cases = [
+            "cancel.",
+            "stop!",
+            "Stop it",
+            "cancel that",
+            "never mind that",
+            "Never mind.",
+            "Nevermind, thanks.",
+            "CANCEL, PLEASE!",
+            "stop stop stop",
+            "\"Stop.\"",
+            "... stop that now",
+        ];
+        for sentence in cases {
+            assert_eq!(asked(sentence), None, "{sentence}");
+        }
+    }
+
+    #[test]
+    fn longer_or_different_sentences_are_still_asked() {
+        let cases = [
+            "stop windows from updating how",
+            "cancel my meeting tomorrow",
+            "never mind the weather today",
+            "never gonna",
+            "stopwatch please",
+            "please stop",
+            "mind that",
+        ];
+        for sentence in cases {
+            assert!(asked(sentence).is_some(), "{sentence}");
+        }
     }
 
     #[test]

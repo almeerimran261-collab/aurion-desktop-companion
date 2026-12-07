@@ -48,6 +48,7 @@ h1 {
 .badge-listening { color: var(--accent); }
 .badge-processing { color: var(--accent); }
 .badge-speaking { color: var(--ok); }
+.badge-confirming { color: var(--accent); font-weight: 600; }
 .badge-error { color: var(--bad); }
 .command-form {
   display: grid;
@@ -76,6 +77,23 @@ button { cursor: pointer; }
 .result { margin: 0; }
 .result-ok { color: var(--ok); }
 .result-failed { color: var(--bad); }
+
+.answer { display: grid; gap: 6px; justify-items: start; }
+.answer-source { margin: 0; font-size: 0.8rem; color: var(--muted); }
+.answer-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.confirm {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 2px solid var(--accent);
+}
+.confirm p { margin: 0; overflow-wrap: anywhere; }
+.confirm-question { font-weight: 600; }
+.confirm-detail { white-space: pre-wrap; }
+.confirm-buttons { display: flex; gap: 8px; }
+button:disabled { cursor: default; opacity: 0.5; }
 
 .settings { display: grid; gap: 8px; }
 .settings h2, .settings h3 { margin: 4px 0 0; font-size: 1rem; }

@@ -11,6 +11,9 @@ const api = vi.hoisted(() => ({
 vi.mock("../tauriApi", () => ({
   getSettings: api.getSettings,
   saveSettings: api.saveSettings,
+  hasApiKey: vi.fn(async () => false),
+  setApiKey: vi.fn(),
+  deleteApiKey: vi.fn(),
 }));
 
 import { SettingsView } from "./SettingsView";
@@ -207,6 +210,23 @@ describe("SettingsView", () => {
         speak_replies: true,
         start_with_windows: false,
         cloud_enabled: false,
+      }),
+    );
+  });
+
+  it("the cloud switch is off by default and is saved with the settings", async () => {
+    loaded(base);
+    render(<SettingsView onClose={vi.fn()} />);
+    const cloud = await screen.findByLabelText("Use cloud model (Groq)");
+    expect(cloud).not.toBeChecked();
+
+    await userEvent.click(cloud);
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(api.saveSettings).toHaveBeenCalledExactlyOnceWith({
+        ...base.settings,
+        cloud_enabled: true,
       }),
     );
   });

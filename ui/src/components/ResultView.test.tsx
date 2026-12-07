@@ -1,5 +1,6 @@
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
 import { ResultView } from "./ResultView";
 
 describe("ResultView", () => {
@@ -23,6 +24,36 @@ describe("ResultView", () => {
 
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByText("Paris.")).toHaveClass("result", "result-ok");
+  });
+
+  it("labels an answer as coming from the cloud model", () => {
+    render(<ResultView result={{ type: "Answer", text: "Paris." }} />);
+
+    expect(screen.getByText("From the cloud model (Groq)")).toBeInTheDocument();
+  });
+
+  it("does not label AURION's own messages as the cloud model's", () => {
+    render(<ResultView result={{ type: "Ok", message: "Done" }} onClearChat={vi.fn()} />);
+
+    expect(screen.queryByText("From the cloud model (Groq)")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Clear chat" })).toBeNull();
+  });
+
+  it("renders markup in an answer literally, with no link", () => {
+    const text = '<a href="x">y</a> https://example.com';
+    const { container } = render(<ResultView result={{ type: "Answer", text }} />);
+
+    expect(screen.getByText(text)).toBeInTheDocument();
+    expect(container.querySelector("a")).toBeNull();
+  });
+
+  it("offers Clear chat under an answer", async () => {
+    const onClearChat = vi.fn();
+    render(<ResultView result={{ type: "Answer", text: "Paris." }} onClearChat={onClearChat} />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Clear chat" }));
+
+    expect(onClearChat).toHaveBeenCalledTimes(1);
   });
 
   it("renders nothing while a confirmation is pending", () => {

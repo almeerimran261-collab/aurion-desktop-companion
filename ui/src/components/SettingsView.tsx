@@ -1,5 +1,6 @@
 import type { UserSettings } from "../generated/UserSettings";
 import { useSettings } from "../hooks/useSettings";
+import { CloudSettings } from "./CloudSettings";
 
 interface Props {
   onClose: () => void;
@@ -131,6 +132,11 @@ export function SettingsView({ onClose }: Props) {
       >
         Add site
       </button>
+
+      <CloudSettings
+        enabled={settings.cloud_enabled}
+        onChange={(cloud_enabled) => edit({ cloud_enabled })}
+      />
 
       {error && <p role="alert" className="result result-failed">{error}</p>}
       <div className="row">

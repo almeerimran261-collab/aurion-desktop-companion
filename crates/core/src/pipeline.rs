@@ -14,7 +14,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use actions::OsAdapter;
 use contracts::{ActionResult, AssistantEvent, AssistantState, Intent};
-use safety::{AuditEntry, AuditLog, SafetyConfig};
+use safety::{AuditEntry, AuditLog, SafetyConfig, Source};
 use voice::TtsEngine;
 
 use crate::state::{StateInput, StateMachine, TransitionError};
@@ -22,7 +22,7 @@ use crate::state::{StateInput, StateMachine, TransitionError};
 const AUDIT_INPUT_MAX_CHARS: usize = 1000;
 const BUSY_MESSAGE: &str = "I'm busy with another command. Try again in a moment.";
 const NOT_LISTENING_MESSAGE: &str = "I'm not listening. Hold the talk key and try again.";
-const NOT_UNDERSTOOD_MESSAGE: &str = "I didn't understand that. Try \"open notepad\", \"open folder D:\\work\" or \"go to github.com\".";
+pub(crate) const NOT_UNDERSTOOD_MESSAGE: &str = "I didn't understand that. Try \"open notepad\", \"open folder D:\\work\" or \"go to github.com\".";
 
 pub type EventSink = Box<dyn Fn(AssistantEvent) + Send + Sync>;
 
@@ -308,6 +308,8 @@ impl Assistant {
             input: text.chars().take(AUDIT_INPUT_MAX_CHARS).collect(),
             intent: intent.clone(),
             outcome: result.clone(),
+            source: Source::Rules,
+            decision: None,
         };
         if let Err(err) = self.audit.record(&entry) {
             eprintln!("aurion: could not write audit log: {err}");

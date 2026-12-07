@@ -1,7 +1,7 @@
 use std::fs;
 
 use contracts::{ActionResult, Intent};
-use safety::{AuditEntry, AuditLog};
+use safety::{AuditEntry, AuditLog, Source};
 
 fn entry(input: &str) -> AuditEntry {
     AuditEntry {
@@ -13,7 +13,35 @@ fn entry(input: &str) -> AuditEntry {
         outcome: ActionResult::Ok {
             message: "Launched notepad.exe".into(),
         },
+        source: Source::Rules,
+        decision: None,
     }
+}
+
+#[test]
+fn record_says_who_suggested_it_and_what_was_decided() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("audit.jsonl");
+    let log = AuditLog::new(path.clone());
+
+    log.record(&entry("open notepad")).unwrap();
+    log.record(&AuditEntry {
+        source: Source::Cloud,
+        decision: Some("declined".into()),
+        ..entry("pull up notepad")
+    })
+    .unwrap();
+
+    let text = fs::read_to_string(&path).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(lines[0].contains(r#""source":"rules""#), "{}", lines[0]);
+    assert!(lines[0].contains(r#""decision":null"#), "{}", lines[0]);
+    assert!(lines[1].contains(r#""source":"cloud""#), "{}", lines[1]);
+    assert!(
+        lines[1].contains(r#""decision":"declined""#),
+        "{}",
+        lines[1]
+    );
 }
 
 #[test]

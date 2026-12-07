@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/); versions follow 
 ## [Unreleased]
 
 ### Added
+- Milestone 4: an optional cloud language model (Groq), off by default. A sentence the built-in commands can't handle can be answered in words or turned into one suggested action.
+- Suggestions pass the same safety check as typed commands and run only after you click **Yes**. The question (state `Confirming`) is dropped on No, Esc, a new command, push-to-talk, hiding or minimizing the window, turning cloud use off, or after 60 seconds.
+- Suggestions can name Desktop, Documents, Downloads, Pictures, Music, Videos or something inside them.
+- Settings: a "Use cloud model (Groq)" switch, saving and deleting the API key (kept in Windows Credential Manager), and "Clear chat".
+- New `llm` crate: provider interface, Groq adapter, strict reply parsing and key storage, with fakes for tests.
+- Audit entries now record `source` (`rules` or `cloud`) and `decision`. Answer text is not logged.
+- README: cloud setup, what is sent, privacy notes and a manual check list.
 - Milestone 3: voice. Hold the push-to-talk key (default `Ctrl+Alt+V`), speak, release, and AURION runs what you said through the same router and safety checks as typed text.
 - New `voice` crate: microphone recording (30 second cap), offline speech recognition through a separate `whisper-cli` program, and text to speech, each behind a small interface so they can be replaced or faked in tests.
 - `Listening` and `Speaking` states are now used: Listening while the key is held, Speaking while a reply is read aloud. Esc or the Cancel button stops recording, recognition and speech. (Typing or saying the word "cancel" only resets the display to Idle; it does not stop a recording or recognition already in progress.)
@@ -20,6 +27,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/); versions follow 
 - New `settings` crate (load, validate, save, merge into the allowlist).
 
 ### Changed
+- Voice and typed text no longer always stay on your computer: with cloud use on, some of it is sent to Groq (audio never is). With cloud use off, which is the default, behaviour is unchanged.
 - The default summon shortcut is now `Ctrl+Alt+A` (was `Ctrl+Alt+Space`, which clashes with another app). Only the default changed: if you saved settings in Milestone 2 you keep your saved `Ctrl+Alt+Space`; change it in Settings if it clashes with the Claude desktop app.
 - Commands rejected because AURION is busy are now recorded in the audit log.
 - `open` crate pinned to `>=5.4.5`; the UI test script no longer passes with zero tests.

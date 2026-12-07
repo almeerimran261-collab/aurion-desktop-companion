@@ -10,8 +10,17 @@ import { useAssistant } from "./hooks/useAssistant";
 import * as api from "./tauriApi";
 
 export function App() {
-  const { state, lastResult, submit, cancel, pending, answer, clearChat, focusSignal } =
-    useAssistant();
+  const {
+    state,
+    lastResult,
+    submit,
+    cancel,
+    pending,
+    answer,
+    clearChat,
+    forgetAnswer,
+    focusSignal,
+  } = useAssistant();
   const [showSettings, setShowSettings] = useState(false);
   const [startupWarning, setStartupWarning] = useState<string | null>(null);
 
@@ -50,6 +59,7 @@ export function App() {
       <main className="panel">
         {question}
         <SettingsView
+          onChatCleared={forgetAnswer}
           onClose={() => {
             setShowSettings(false);
             setStartupWarning(null);
@@ -77,7 +87,7 @@ export function App() {
       <CommandInput state={state} onSubmit={submit} focusSignal={focusSignal} />
       <CancelButton state={state} onCancel={cancel} />
       {question}
-      <ResultView result={lastResult} onClearChat={() => void clearChat()} />
+      {!pending && <ResultView result={lastResult} onClearChat={() => void clearChat()} />}
     </main>
   );
 }

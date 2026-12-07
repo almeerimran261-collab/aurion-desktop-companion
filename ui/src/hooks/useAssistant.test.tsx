@@ -151,6 +151,34 @@ describe("useAssistant", () => {
     expect(result.current.pending).toEqual(question);
   });
 
+  it.each([7, 6])("ignores a stale question (id %i after 7) that would flash", async (id) => {
+    const result = await listening();
+    emit(to("Confirming"), asked, to("Processing"), to("Confirming"));
+
+    emit({ type: "ConfirmRequested", confirmation: { ...question, id } });
+    expect(result.current.pending).toBeNull();
+
+    emit({ type: "ConfirmRequested", confirmation: { ...question, id: 8 } });
+    expect(result.current.pending?.id).toBe(8);
+  });
+
+  it("keeps the newer question when an older one arrives late", async () => {
+    const result = await listening();
+    emit(to("Confirming"), asked);
+
+    emit({ type: "ConfirmRequested", confirmation: { ...question, id: 6 } });
+
+    expect(result.current.pending).toEqual(question);
+  });
+
+  it("accepts the backend's first id, zero", async () => {
+    const result = await listening();
+
+    emit(to("Confirming"), { type: "ConfirmRequested", confirmation: { ...question, id: 0 } });
+
+    expect(result.current.pending?.id).toBe(0);
+  });
+
   it("answers the pending question by id and shows the outcome", async () => {
     api.answerConfirmation.mockResolvedValue({ type: "Ok", message: "Opened" });
     const result = await listening();

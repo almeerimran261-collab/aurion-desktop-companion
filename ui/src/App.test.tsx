@@ -9,13 +9,14 @@ const api = vi.hoisted(() => ({
   getSettings: vi.fn(),
   submitCommand: vi.fn(),
   answerConfirmation: vi.fn(),
+  clearChat: vi.fn(),
   listener: null as null | ((e: AssistantEvent) => void),
 }));
 
 vi.mock("./tauriApi", () => ({
   submitCommand: api.submitCommand,
   answerConfirmation: api.answerConfirmation,
-  clearChat: vi.fn(),
+  clearChat: api.clearChat,
   hasApiKey: vi.fn(async () => false),
   setApiKey: vi.fn(),
   deleteApiKey: vi.fn(),
@@ -164,6 +165,31 @@ describe("App confirmation question", () => {
 
     expect(api.submitCommand).toHaveBeenCalledExactlyOnceWith("yes");
     expect(api.answerConfirmation).not.toHaveBeenCalled();
+  });
+
+  it("hides the previous result while a question is pending", async () => {
+    render(<App />);
+    await waitFor(() => expect(api.listener).not.toBeNull());
+    act(() => api.listener?.({ type: "Finished", result: { type: "Answer", text: "Paris." } }));
+    expect(screen.getByText("Paris.")).toBeInTheDocument();
+
+    await ask();
+
+    expect(screen.queryByText("Paris.")).toBeNull();
+  });
+
+  it("Clear chat in Settings also removes the answer in the main view", async () => {
+    api.clearChat.mockReset().mockResolvedValue(undefined);
+    render(<App />);
+    await waitFor(() => expect(api.listener).not.toBeNull());
+    act(() => api.listener?.({ type: "Finished", result: { type: "Answer", text: "Paris." } }));
+    await userEvent.click(screen.getByRole("button", { name: "Settings" }));
+
+    await userEvent.click(await screen.findByRole("button", { name: "Clear chat" }));
+    await userEvent.click(screen.getByRole("button", { name: "Back" }));
+
+    expect(api.clearChat).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("Paris.")).toBeNull();
   });
 
   it("clicking Yes answers with the question's id", async () => {

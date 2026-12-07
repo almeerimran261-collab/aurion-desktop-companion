@@ -13,6 +13,8 @@ export interface UseAssistant {
   pending: Confirmation | null;
   answer: (yes: boolean) => Promise<void>;
   clearChat: () => Promise<void>;
+  /** Stop showing an answer, once the chat has been cleared. */
+  forgetAnswer: () => void;
   /** Increments each time the global shortcut asks the input to take focus. */
   focusSignal: number;
 }
@@ -27,6 +29,8 @@ export function useAssistant(): UseAssistant {
   const pending = state.type === "Confirming" ? question : null;
   /** Moves on with every new command or cancel, so an older call's result is ignored. */
   const latest = useRef(0);
+  /** The highest question id received. Ids only grow, so anything else is stale. */
+  const newestQuestion = useRef(-1);
 
   useEffect(() => {
     let unsubscribe: (() => void) | undefined;
@@ -39,7 +43,13 @@ export function useAssistant(): UseAssistant {
           // Push-to-talk starts a newer command than anything typed.
           if (event.state.type === "Listening") latest.current += 1;
         }
-        if (event.type === "ConfirmRequested") setQuestion(event.confirmation);
+        if (
+          event.type === "ConfirmRequested" &&
+          event.confirmation.id > newestQuestion.current
+        ) {
+          newestQuestion.current = event.confirmation.id;
+          setQuestion(event.confirmation);
+        }
         if (event.type === "Finished") {
           setQuestion(null);
           setLastResult(event.result);
@@ -107,16 +117,30 @@ export function useAssistant(): UseAssistant {
     }
   }, []);
 
+  const forgetAnswer = useCallback(() => {
+    setLastResult((shown) => (shown?.type === "Answer" ? null : shown));
+  }, []);
+
   const clearChat = useCallback(async () => {
     try {
       await api.clearChat();
-      setLastResult((shown) => (shown?.type === "Answer" ? null : shown));
+      forgetAnswer();
     } catch (err) {
       setLastResult(failure(err));
     }
-  }, []);
+  }, [forgetAnswer]);
 
-  return { state, lastResult, submit, cancel, pending, answer, clearChat, focusSignal };
+  return {
+    state,
+    lastResult,
+    submit,
+    cancel,
+    pending,
+    answer,
+    clearChat,
+    forgetAnswer,
+    focusSignal,
+  };
 }
 
 function failure(err: unknown): ActionResult {

@@ -6,6 +6,7 @@ const api = vi.hoisted(() => ({
   hasApiKey: vi.fn(),
   setApiKey: vi.fn(),
   deleteApiKey: vi.fn(),
+  clearChat: vi.fn(),
 }));
 
 vi.mock("../tauriApi", () => api);
@@ -23,6 +24,31 @@ describe("CloudSettings", () => {
     api.hasApiKey.mockReset().mockResolvedValue(false);
     api.setApiKey.mockReset().mockResolvedValue(undefined);
     api.deleteApiKey.mockReset().mockResolvedValue(undefined);
+    api.clearChat.mockReset().mockResolvedValue(undefined);
+  });
+
+  it("Clear chat acts at once and leaves the typed key alone", async () => {
+    const onChatCleared = vi.fn();
+    render(<CloudSettings enabled={false} onChange={vi.fn()} onChatCleared={onChatCleared} />);
+    await userEvent.type(screen.getByLabelText("Groq API key"), "test-key");
+
+    await userEvent.click(screen.getByRole("button", { name: "Clear chat" }));
+
+    expect(api.clearChat).toHaveBeenCalledTimes(1);
+    expect(onChatCleared).toHaveBeenCalledTimes(1);
+    expect(screen.getByLabelText("Groq API key")).toHaveValue("test-key");
+    expect(api.setApiKey).not.toHaveBeenCalled();
+  });
+
+  it("shows why the chat could not be cleared", async () => {
+    api.clearChat.mockRejectedValue("Could not clear the chat.");
+    const onChatCleared = vi.fn();
+    render(<CloudSettings enabled={false} onChange={vi.fn()} onChatCleared={onChatCleared} />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Clear chat" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not clear the chat.");
+    expect(onChatCleared).not.toHaveBeenCalled();
   });
 
   it("shows the switch off, with what is sent and to whom", async () => {

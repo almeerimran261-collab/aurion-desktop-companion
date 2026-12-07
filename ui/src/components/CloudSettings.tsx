@@ -4,13 +4,15 @@ import * as api from "../tauriApi";
 interface Props {
   enabled: boolean;
   onChange: (on: boolean) => void;
+  onChatCleared?: () => void;
 }
 
 /**
  * The cloud switch (saved with the other settings) and the API key, which is saved and
- * deleted at once. The UI only learns whether a key is saved, never the key itself.
+ * deleted at once, as is the chat. The UI only learns whether a key is saved, never the key
+ * itself.
  */
-export function CloudSettings({ enabled, onChange }: Props) {
+export function CloudSettings({ enabled, onChange, onChatCleared }: Props) {
   const [key, setKey] = useState("");
   /** Null until known. */
   const [saved, setSaved] = useState<boolean | null>(null);
@@ -44,6 +46,16 @@ export function CloudSettings({ enabled, onChange }: Props) {
       setError(message(err));
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function clearChat() {
+    setError(null);
+    try {
+      await api.clearChat();
+      onChatCleared?.();
+    } catch (err) {
+      setError(message(err));
     }
   }
 
@@ -82,6 +94,9 @@ export function CloudSettings({ enabled, onChange }: Props) {
         </button>
         <button type="button" disabled={busy} onClick={() => void act(api.deleteApiKey, false)}>
           Delete key
+        </button>
+        <button type="button" onClick={() => void clearChat()}>
+          Clear chat
         </button>
       </div>
       {saved !== null && <p className="hint">{saved ? "A key is saved." : "No key saved."}</p>}

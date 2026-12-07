@@ -79,7 +79,7 @@ text -> router::parse -> Intent
 | `Confirming` | No | `Idle` |
 | `Confirming` | cancel, hide or minimize, 60 s timeout, cloud use turned off | `Idle` |
 | `Confirming` | a new typed command | `Idle`, then the new command runs |
-| `Confirming` | a typed lone "yes", "no", "ok" or "okay" | `Idle`, then `Processing` and `Error` with "Use the Yes or No buttons."; nothing is sent or run |
+| `Confirming` | a typed lone "yes", "no", "ok" or "okay" | `Idle`, then `Processing` and `Error` with "I dropped the question, so nothing was opened. Ask again, then use the Yes or No buttons."; nothing is sent or run |
 | `Confirming` | push-to-talk | `Idle`, then `Listening` |
 
 An answer for any other id does nothing ("That question is no longer open."), so a late or repeated click cannot run anything twice. The 60 seconds are enforced by a timer thread in `src-tauri` (`expire`) and checked again on Yes. Speech cannot answer: a transcript arriving while `Confirming` is refused and the question stays. For a spoken command the question is read aloud without leaving `Confirming`. `window::hide_main` and `window::minimized` call `drop_pending`.

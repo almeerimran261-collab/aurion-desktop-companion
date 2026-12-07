@@ -95,7 +95,7 @@ A suggestion can be to open one of your apps, a site name or http(s) address, a 
 Each suggestion passes the same safety check as a typed command. If it passes, AURION shows exactly what would open (app name and program path, full path, or full address) and waits. **No** has the keyboard focus. The only way to run it is the **Yes** button; typing or saying "yes" does not answer, and the model cannot answer for you. The question is dropped, and nothing runs, if you:
 
 - click **No**, press `Esc` or click **Cancel**;
-- type another command, or press push-to-talk (typing just `yes`, `no`, `ok` or `okay` drops it too, says "Use the Yes or No buttons." and sends nothing);
+- type another command, or press push-to-talk (typing just `yes`, `no`, `ok` or `okay` drops it too, says "I dropped the question, so nothing was opened. Ask again, then use the Yes or No buttons." and sends nothing);
 - hide, close or minimize the window, or quit;
 - turn cloud use off and save;
 - wait 60 seconds.
@@ -126,7 +126,7 @@ A person runs these with their own key. Replies come from a model, so wording an
 | Save a key, then look in Credential Manager > Windows Credentials | Settings says "A key is saved."; the entry `groq-api-key.dev.aurion.desktop` is listed | |
 | With cloud on and saved, delete the key and look again, then type `what is a linked list` | "No key saved." and "Cloud use is on but no key is saved, so nothing is sent."; the entry is gone; the usual "I didn't understand that" message followed by "Cloud use is on, but no Groq API key is saved. Add it in Settings." | |
 | Tick or untick the cloud switch without saving | "Click Save to apply." until you click **Save** | |
-| While a question is open, type `yes` | The question is gone, "Use the Yes or No buttons.", nothing opens | |
+| While a question is open, type `yes` | The question is gone, "I dropped the question, so nothing was opened. Ask again, then use the Yes or No buttons.", nothing opens | |
 | Cloud off (key saved): type `what is a linked list` | The usual "I didn't understand that" message | |
 | `can you pull up my downloads` | Asks to open the Downloads folder; **Yes** opens it | |
 | `open my downloads` | Asks to open the Downloads folder | |

@@ -21,7 +21,8 @@ const DROPPED: &str = "Cancelled, so I ignored Groq's reply.";
 const CLOUD_OFF: &str = "Cloud use was turned off, so I ignored Groq's reply.";
 const NO_KEY: &str = "Cloud use is on, but no Groq API key is saved. Add it in Settings.";
 const KEY_UNREADABLE: &str = "I couldn't read your API key. Save it again in Settings.";
-const USE_BUTTONS: &str = "Use the Yes or No buttons.";
+const USE_BUTTONS: &str =
+    "I dropped the question, so nothing was opened. Ask again, then use the Yes or No buttons.";
 
 #[derive(Clone, Default)]
 struct MockOs {

@@ -3,11 +3,13 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use actions::OsAdapter;
 use aurion_core::{Assistant, KnownFolders};
-use contracts::{ActionResult, AssistantEvent, AssistantState};
+use contracts::{ActionResult, AssistantEvent, AssistantState, Confirmation};
 use llm::testing::{reply, FakeProvider};
 use llm::{Exchange, LlmError, LlmReply, ReplyKind};
 use safety::{AuditLog, SafetyConfig};
@@ -20,12 +22,17 @@ const DROPPED: &str = "Cancelled, so I ignored Groq's reply.";
 #[derive(Clone, Default)]
 struct MockOs {
     calls: Arc<Mutex<Vec<String>>>,
+    fail: bool,
 }
 
 impl MockOs {
     fn record(&self, what: String) -> io::Result<()> {
         self.calls.lock().unwrap().push(what);
-        Ok(())
+        if self.fail {
+            Err(io::Error::from(io::ErrorKind::NotFound))
+        } else {
+            Ok(())
+        }
     }
 }
 
@@ -67,13 +74,22 @@ struct Fixture {
 
 /// An assistant with `provider` attached and cloud use still off, as a new one is.
 fn fixture_off(provider: FakeProvider) -> Fixture {
+    fixture_built(provider, MockOs::default(), KnownFolders::default(), |a| a)
+}
+
+/// An assistant with cloud use off, built with `os`, `folders` and whatever `extra` adds.
+fn fixture_built(
+    provider: FakeProvider,
+    os: MockOs,
+    folders: KnownFolders,
+    extra: impl FnOnce(Assistant) -> Assistant,
+) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let audit_path = dir.path().join("audit.jsonl");
     let events: Events = Arc::default();
     let sink = Arc::clone(&events);
-    let os = MockOs::default();
     let tts = Arc::new(FakeTts::new());
-    let assistant = Arc::new(
+    let assistant = Arc::new(extra(
         Assistant::new(
             SafetyConfig::default_windows(),
             Box::new(os.clone()),
@@ -81,8 +97,8 @@ fn fixture_off(provider: FakeProvider) -> Fixture {
             Box::new(move |event| sink.lock().unwrap().push(event)),
         )
         .with_speaker(Box::new(SharedTts(Arc::clone(&tts))))
-        .with_cloud(Box::new(provider.clone()), KnownFolders::default()),
-    );
+        .with_cloud(Box::new(provider.clone()), folders),
+    ));
     Fixture {
         assistant,
         provider,
@@ -315,21 +331,491 @@ fn failures_are_reported_honestly() {
     }
 }
 
+const NO_LONGER_OPEN: &str = "That question is no longer open.";
+const CHANGED: &str = "That changed since I asked, so I didn't run it.";
+const HIDDEN: &str = "I dropped a suggestion because the window was hidden.";
+const STOPPED_WAITING: &str = "I stopped waiting, so nothing was opened.";
+const DECLINED: &str = "Okay, I didn't open it.";
+const NOT_LISTENING: &str = "I'm not listening. Hold the talk key and try again.";
+const VAGUE: &str = "could you sort that out";
+
+fn suggestion(kind: ReplyKind, value: &str) -> Result<LlmReply, LlmError> {
+    Ok(reply(kind, value))
+}
+
+fn questions(events: &Events) -> Vec<Confirmation> {
+    events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|event| match event {
+            AssistantEvent::ConfirmRequested { confirmation } => Some(confirmation.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn os_calls(f: &Fixture) -> Vec<String> {
+    f.os.calls.lock().unwrap().clone()
+}
+
+fn notepad_exe() -> PathBuf {
+    SafetyConfig::default_windows().apps["notepad"].clone()
+}
+
+/// The path as `safety` reports it: canonical, without the `\\?\` prefix.
+fn canonical(path: &Path) -> String {
+    let full = std::fs::canonicalize(path).unwrap();
+    let text = full.to_string_lossy();
+    text.strip_prefix(r"\\?\").unwrap_or(&text).to_string()
+}
+
+/// Submit a vague sentence the model answers with a suggestion; return the question asked.
+fn ask(f: &Fixture) -> Confirmation {
+    let result = f.assistant.submit(VAGUE);
+    assert_eq!(result, ActionResult::NeedsConfirmation);
+    questions(&f.events).last().cloned().expect("a question")
+}
+
+fn decisions(f: &Fixture) -> Vec<String> {
+    audit_lines(&f.audit_path)
+        .iter()
+        .map(|line| line["decision"].as_str().unwrap_or("").to_string())
+        .collect()
+}
+
+/// The outcome words of the history in the newest request.
+fn history_outcomes(provider: &FakeProvider) -> Vec<&'static str> {
+    let requests = provider.requests();
+    let history = &requests.last().expect("a request").history;
+    history.iter().map(|e| e.outcome).collect()
+}
+
+/// A fixture whose Documents folder is a fresh temporary folder.
+fn fixture_with_documents(
+    results: Vec<Result<LlmReply, LlmError>>,
+    os: MockOs,
+) -> (Fixture, tempfile::TempDir) {
+    let docs = tempfile::tempdir().unwrap();
+    let folders = KnownFolders::new(vec![("documents", docs.path().to_path_buf())]);
+    let f = fixture_built(FakeProvider::new(results), os, folders, |a| a);
+    f.assistant.set_cloud_enabled(true);
+    (f, docs)
+}
+
 #[test]
-fn a_suggested_action_is_not_run_yet() {
+fn a_suggestion_waits_for_yes() {
+    let (f, docs) = fixture_with_documents(
+        vec![suggestion(ReplyKind::OpenFolder, "Documents"), answer("ok")],
+        MockOs::default(),
+    );
+
+    let question = ask(&f);
+
+    assert!(os_calls(&f).is_empty());
+    assert_eq!(f.assistant.state(), AssistantState::Confirming);
+    assert_eq!(question.question, "Open this folder?");
+    assert_eq!(question.detail, canonical(docs.path()));
+    assert!(finished(&f.events).is_empty(), "nothing has finished yet");
+    assert!(audit_lines(&f.audit_path).is_empty());
+
+    let result = f.assistant.confirm(question.id);
+
+    assert!(matches!(result, ActionResult::Ok { .. }), "{result:?}");
+    assert_eq!(os_calls(&f), [format!("open_path {}", question.detail)]);
+    assert_eq!(f.assistant.state(), AssistantState::Idle);
+    assert_eq!(finished(&f.events), vec![result]);
+    let lines = audit_lines(&f.audit_path);
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0]["input"], VAGUE);
+    assert_eq!(lines[0]["source"], "cloud");
+    assert_eq!(lines[0]["decision"], "confirmed");
+    assert_eq!(lines[0]["intent"]["type"], "OpenFolder");
+
+    f.assistant.submit("and then");
+    assert_eq!(history_outcomes(&f.provider), ["confirmed"]);
+}
+
+#[test]
+fn questions_show_exactly_what_will_run() {
     let f = fixture(vec![
-        Ok(reply(ReplyKind::OpenApp, "notepad")),
-        Ok(reply(ReplyKind::OpenSite, "github")),
-        Ok(reply(ReplyKind::OpenFolder, "Downloads")),
-        Ok(reply(ReplyKind::OpenFile, r"Documents\a.txt")),
+        suggestion(ReplyKind::OpenApp, "Notepad"),
+        suggestion(ReplyKind::OpenSite, "https://Example.com/a?b=c"),
+        suggestion(ReplyKind::OpenApp, "github"),
     ]);
 
-    for _ in 0..4 {
-        let result = f.assistant.submit("could you sort that out");
-        assert_eq!(result, failed(LlmError::BadReply.to_string()));
-    }
+    let app = ask(&f);
+    let site = ask(&f);
+    let alias = ask(&f);
 
-    assert!(f.os.calls.lock().unwrap().is_empty());
+    assert_eq!(app.question, "Open this app?");
+    assert_eq!(app.detail, format!("notepad: {}", notepad_exe().display()));
+    assert_eq!(site.question, "Open this website?");
+    assert_eq!(site.detail, "https://example.com/a?b=c");
+    assert_eq!(alias.question, "Open this website?");
+    assert_eq!(alias.detail, "https://github.com");
+}
+
+#[test]
+fn yes_twice_or_an_old_id_runs_once() {
+    let f = fixture(vec![
+        suggestion(ReplyKind::OpenApp, "notepad"),
+        suggestion(ReplyKind::OpenApp, "notepad"),
+        suggestion(ReplyKind::OpenApp, "notepad"),
+    ]);
+
+    let first = ask(&f);
+    let second = ask(&f);
+
+    assert!(second.id > first.id);
+    assert_eq!(f.assistant.confirm(first.id), failed(NO_LONGER_OPEN));
+    assert!(os_calls(&f).is_empty());
+    assert_eq!(f.assistant.state(), AssistantState::Confirming);
+
+    assert!(matches!(
+        f.assistant.confirm(second.id),
+        ActionResult::Ok { .. }
+    ));
+    assert_eq!(f.assistant.confirm(second.id), failed(NO_LONGER_OPEN));
+    assert_eq!(os_calls(&f).len(), 1);
+
+    // Two Yes clicks at once still run it once.
+    let third = ask(&f);
+    assert!(third.id > second.id);
+    let clicks: Vec<_> = (0..2)
+        .map(|_| {
+            let a = Arc::clone(&f.assistant);
+            std::thread::spawn(move || a.confirm(third.id))
+        })
+        .collect();
+    let results: Vec<ActionResult> = clicks.into_iter().map(|t| t.join().unwrap()).collect();
+    assert_eq!(os_calls(&f).len(), 2);
+    assert_eq!(
+        results
+            .iter()
+            .filter(|r| **r == failed(NO_LONGER_OPEN))
+            .count(),
+        1,
+        "{results:?}"
+    );
+}
+
+#[test]
+fn no_runs_nothing() {
+    let f = fixture(vec![
+        suggestion(ReplyKind::OpenApp, "notepad"),
+        answer("ok"),
+    ]);
+    let question = ask(&f);
+
+    let result = f.assistant.decline(question.id);
+
+    assert_eq!(
+        result,
+        ActionResult::Ok {
+            message: DECLINED.into()
+        }
+    );
+    assert_eq!(f.assistant.state(), AssistantState::Idle);
+    assert_eq!(finished(&f.events), vec![result]);
+    assert_eq!(f.assistant.confirm(question.id), failed(NO_LONGER_OPEN));
+    assert_eq!(f.assistant.decline(question.id), failed(NO_LONGER_OPEN));
+    assert!(os_calls(&f).is_empty());
+    assert_eq!(decisions(&f), ["declined"]);
+
+    f.assistant.submit("and then");
+    assert_eq!(history_outcomes(&f.provider), ["declined"]);
+}
+
+#[test]
+fn safety_refusals_are_never_asked() {
+    let (f, _docs) = fixture_with_documents(
+        vec![
+            suggestion(ReplyKind::OpenSite, "javascript:alert(1)"),
+            suggestion(ReplyKind::OpenApp, "banana"),
+            suggestion(ReplyKind::OpenFolder, r"Documents\..\x"),
+            suggestion(ReplyKind::OpenFile, &notepad_exe().display().to_string()),
+            answer("ok"),
+        ],
+        MockOs::default(),
+    );
+
+    let results: Vec<ActionResult> = (0..4).map(|_| f.assistant.submit(VAGUE)).collect();
+
+    assert_eq!(
+        results,
+        [
+            failed("Only http and https addresses are allowed."),
+            failed("I don't know an app called \"banana\"."),
+            failed("That isn't a safe path inside Documents."),
+            failed("For safety I only open documents, pictures, audio and video, not .exe files."),
+        ]
+    );
+    assert!(questions(&f.events).is_empty());
+    assert!(os_calls(&f).is_empty());
+    assert_eq!(f.assistant.state(), AssistantState::Error);
+    assert_eq!(decisions(&f), ["refused"; 4]);
+
+    f.assistant.submit("and then");
+    assert_eq!(history_outcomes(&f.provider), ["refused"; 4]);
+}
+
+#[test]
+fn cancel_new_command_push_to_talk_hide_expiry_and_cloud_off_drop_the_question() {
+    type Drop = fn(&Fixture, u32);
+    let cases: [(&str, Drop, AssistantState); 6] = [
+        ("cancel", |f, _| f.assistant.cancel(), AssistantState::Idle),
+        (
+            "new command",
+            |f, _| {
+                assert_eq!(f.assistant.submit("what is the weather"), answered("fine"));
+            },
+            AssistantState::Idle,
+        ),
+        (
+            "push to talk",
+            |f, _| f.assistant.start_listening().unwrap(),
+            AssistantState::Listening,
+        ),
+        (
+            "expiry",
+            |f, id| {
+                f.assistant.expire(id + 1);
+                assert_eq!(f.assistant.state(), AssistantState::Confirming);
+                f.assistant.expire(id);
+                assert_eq!(finished(&f.events), [failed(STOPPED_WAITING)]);
+            },
+            AssistantState::Idle,
+        ),
+        (
+            "hidden window",
+            |f, _| {
+                f.assistant.drop_pending();
+                assert_eq!(finished(&f.events), [failed(HIDDEN)]);
+            },
+            AssistantState::Idle,
+        ),
+        (
+            "cloud off",
+            |f, _| f.assistant.set_cloud_enabled(false),
+            AssistantState::Idle,
+        ),
+    ];
+    for (name, drop, state) in cases {
+        let f = fixture(vec![
+            suggestion(ReplyKind::OpenApp, "notepad"),
+            answer("fine"),
+        ]);
+        let question = ask(&f);
+
+        drop(&f, question.id);
+
+        assert_eq!(f.assistant.state(), state, "{name}");
+        assert_eq!(
+            f.assistant.confirm(question.id),
+            failed(NO_LONGER_OPEN),
+            "{name}"
+        );
+        assert!(os_calls(&f).is_empty(), "{name}");
+        assert_eq!(decisions(&f)[0], "dropped", "{name}");
+        assert!(f.tts.stop_count() >= 1, "{name}: the spoken question stops");
+    }
+}
+
+#[test]
+fn an_expired_question_cannot_be_confirmed() {
+    assert_eq!(aurion_core::CONFIRM_TIMEOUT, Duration::from_secs(60));
+    let f = fixture_built(
+        FakeProvider::new(vec![suggestion(ReplyKind::OpenApp, "notepad")]),
+        MockOs::default(),
+        KnownFolders::default(),
+        |a| a.with_confirm_timeout(Duration::ZERO),
+    );
+    f.assistant.set_cloud_enabled(true);
+    let question = ask(&f);
+
+    assert_eq!(f.assistant.confirm(question.id), failed(NO_LONGER_OPEN));
+
+    assert!(os_calls(&f).is_empty());
+    assert_eq!(f.assistant.state(), AssistantState::Idle);
+    assert_eq!(decisions(&f), ["dropped"]);
+    assert_eq!(f.assistant.confirm(question.id), failed(NO_LONGER_OPEN));
+}
+
+#[test]
+fn a_changed_target_is_not_run() {
+    let f = fixture(vec![suggestion(ReplyKind::OpenApp, "notepad")]);
+    let question = ask(&f);
+    let mut cfg = SafetyConfig::default_windows();
+    cfg.apps
+        .insert("notepad".into(), PathBuf::from(r"C:\Elsewhere\notepad.exe"));
+    f.assistant.set_config(cfg);
+
+    let result = f.assistant.confirm(question.id);
+
+    assert_eq!(result, failed(CHANGED));
+    assert!(os_calls(&f).is_empty());
+    assert_eq!(f.assistant.state(), AssistantState::Error);
+    assert_eq!(finished(&f.events), vec![result]);
+    assert_eq!(decisions(&f), ["refused"]);
+    assert_eq!(f.assistant.confirm(question.id), failed(NO_LONGER_OPEN));
+}
+
+#[test]
+fn a_hidden_window_gets_no_question() {
+    let f = fixture_built(
+        FakeProvider::new(vec![suggestion(ReplyKind::OpenApp, "notepad")]),
+        MockOs::default(),
+        KnownFolders::default(),
+        |a| a.with_window_visible(Box::new(|| false)),
+    );
+    f.assistant.set_cloud_enabled(true);
+
+    let result = f.assistant.submit(VAGUE);
+
+    assert_eq!(result, failed(HIDDEN));
+    assert!(questions(&f.events).is_empty());
+    assert_eq!(finished(&f.events), vec![result]);
+    assert_eq!(f.assistant.state(), AssistantState::Idle);
+    assert!(os_calls(&f).is_empty());
+    assert_eq!(decisions(&f), ["dropped"]);
+}
+
+#[test]
+fn a_window_hidden_while_asking_drops_the_question() {
+    let checks = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&checks);
+    let f = fixture_built(
+        FakeProvider::new(vec![suggestion(ReplyKind::OpenApp, "notepad")]),
+        MockOs::default(),
+        KnownFolders::default(),
+        // Visible for the first check only.
+        |a| {
+            a.with_window_visible(Box::new(move || {
+                counter.fetch_add(1, Ordering::SeqCst) == 0
+            }))
+        },
+    );
+    f.assistant.set_cloud_enabled(true);
+
+    let result = f.assistant.submit(VAGUE);
+
+    assert_eq!(result, failed(HIDDEN));
+    assert_eq!(checks.load(Ordering::SeqCst), 2);
+    let asked = questions(&f.events);
+    assert_eq!(asked.len(), 1);
+    assert_eq!(finished(&f.events), vec![result]);
+    assert_eq!(f.assistant.state(), AssistantState::Idle);
+    assert_eq!(f.assistant.confirm(asked[0].id), failed(NO_LONGER_OPEN));
+    assert!(os_calls(&f).is_empty());
+    assert_eq!(decisions(&f), ["dropped"]);
+}
+
+#[test]
+fn a_failed_action_after_yes_is_reported_failed() {
+    let f = fixture_built(
+        FakeProvider::new(vec![
+            suggestion(ReplyKind::OpenApp, "notepad"),
+            answer("ok"),
+        ]),
+        MockOs {
+            fail: true,
+            ..MockOs::default()
+        },
+        KnownFolders::default(),
+        |a| a,
+    );
+    f.assistant.set_cloud_enabled(true);
+    let question = ask(&f);
+
+    let result = f.assistant.confirm(question.id);
+
+    let ActionResult::Failed { reason } = &result else {
+        panic!("expected Failed, got {result:?}");
+    };
+    assert!(reason.contains("not found"), "{reason}");
+    assert_eq!(os_calls(&f).len(), 1);
+    assert_eq!(f.assistant.state(), AssistantState::Error);
+    assert_eq!(finished(&f.events), vec![result.clone()]);
+    let lines = audit_lines(&f.audit_path);
+    assert_eq!(lines[0]["decision"], "confirmed");
+    assert_eq!(lines[0]["outcome"]["type"], "Failed");
+
+    f.assistant.submit("and then");
+    assert_eq!(history_outcomes(&f.provider), ["failed"]);
+}
+
+#[test]
+fn a_spoken_suggestion_says_the_name_and_still_waits() {
+    let f = fixture(vec![
+        suggestion(ReplyKind::OpenApp, "notepad"),
+        suggestion(ReplyKind::OpenSite, "https://www.example.com/a/b"),
+    ]);
+    let cases = [
+        "Open notepad? Check the window.",
+        "Open www.example.com? Check the window.",
+    ];
+    for spoken in cases {
+        f.assistant.start_listening().unwrap();
+        f.events.lock().unwrap().clear();
+
+        let result = f.assistant.submit_voice(VAGUE);
+
+        assert_eq!(result, ActionResult::NeedsConfirmation);
+        assert_eq!(f.tts.spoken().last(), Some(&voice::speakable(spoken)));
+        assert_eq!(f.assistant.state(), AssistantState::Confirming);
+        assert!(!f
+            .events
+            .lock()
+            .unwrap()
+            .contains(&AssistantEvent::StateChanged {
+                state: AssistantState::Speaking
+            }));
+        assert!(finished(&f.events).is_empty());
+    }
+    assert_eq!(f.tts.spoken().len(), 2);
+    let question = questions(&f.events).pop().unwrap();
+    assert!(matches!(
+        f.assistant.confirm(question.id),
+        ActionResult::Ok { .. }
+    ));
+    assert_eq!(os_calls(&f), ["open_url https://www.example.com/a/b"]);
+}
+
+#[test]
+fn a_late_transcript_leaves_the_question_alone() {
+    let f = fixture(vec![suggestion(ReplyKind::OpenApp, "notepad")]);
+    let question = ask(&f);
+
+    // Speech cannot answer the question, and a transcript can only come from a listen.
+    assert_eq!(f.assistant.submit_voice("yes"), failed(NOT_LISTENING));
+
+    assert_eq!(f.assistant.state(), AssistantState::Confirming);
+    assert!(matches!(
+        f.assistant.confirm(question.id),
+        ActionResult::Ok { .. }
+    ));
+}
+
+#[test]
+fn known_folder_files_open_after_yes() {
+    let (f, docs) = fixture_with_documents(
+        vec![suggestion(ReplyKind::OpenFile, r"Documents\report.pdf")],
+        MockOs::default(),
+    );
+    let file = docs.path().join("report.pdf");
+    std::fs::write(&file, b"%PDF").unwrap();
+
+    let question = ask(&f);
+
+    assert_eq!(question.question, "Open this file?");
+    assert_eq!(question.detail, canonical(&file));
+    assert!(os_calls(&f).is_empty());
+    assert!(matches!(
+        f.assistant.confirm(question.id),
+        ActionResult::Ok { .. }
+    ));
+    assert_eq!(os_calls(&f), [format!("open_path {}", canonical(&file))]);
 }
 
 #[test]

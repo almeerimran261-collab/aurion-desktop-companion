@@ -199,16 +199,64 @@ fn the_timeout_covers_a_body_that_trickles_in() {
     server.join().unwrap();
 }
 
+/// A store that cannot be read.
+struct BrokenStore;
+
+impl SecretStore for BrokenStore {
+    fn get(&self) -> Result<Option<String>, String> {
+        Err("the store failed".into())
+    }
+
+    fn set(&self, _key: &str) -> Result<(), String> {
+        Err("the store failed".into())
+    }
+
+    fn delete(&self) -> Result<(), String> {
+        Err("the store failed".into())
+    }
+}
+
+/// Asks with `secrets` and checks that the server was never contacted.
+fn ask_without_a_request(secrets: Arc<dyn SecretStore>) -> (bool, LlmError) {
+    let (listener, url) = listen();
+    listener.set_nonblocking(true).unwrap();
+    let groq = Groq::with_endpoint(secrets, url, Duration::from_secs(1));
+    let ready = groq.ready();
+    let error = groq.ask(&request()).unwrap_err();
+    assert_eq!(listener.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
+    (ready, error)
+}
+
 #[test]
 fn no_key_means_not_ready_and_bad_key_without_a_request() {
-    for saved in [None, Some("two words"), Some("line\nbreak")] {
-        let (listener, url) = listen();
-        listener.set_nonblocking(true).unwrap();
-        let groq = Groq::with_endpoint(store(saved), url, Duration::from_secs(1));
-        assert_eq!(groq.ready(), saved.is_some());
-        assert_eq!(groq.ask(&request()), Err(LlmError::BadKey));
-        assert_eq!(listener.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
+    assert_eq!(
+        ask_without_a_request(store(None)),
+        (false, LlmError::BadKey)
+    );
+}
+
+#[test]
+fn a_malformed_saved_key_is_unreadable_and_sends_nothing() {
+    for saved in [
+        "",
+        "two words",
+        "line
+break",
+    ] {
+        assert_eq!(
+            ask_without_a_request(store(Some(saved))),
+            (true, LlmError::KeyUnreadable),
+            "{saved:?}"
+        );
     }
+}
+
+#[test]
+fn a_store_that_cannot_be_read_is_unreadable_and_sends_nothing() {
+    assert_eq!(
+        ask_without_a_request(Arc::new(BrokenStore)),
+        (false, LlmError::KeyUnreadable)
+    );
 }
 
 #[test]

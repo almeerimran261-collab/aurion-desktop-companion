@@ -7,7 +7,14 @@ license.workspace = true
 
 [dependencies]
 keyring = { version = "3", features = ["windows-native"] }
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = [
+    "blocking",
+    "json",
+    # Both root sets: the bundled one and the Windows certificate store.
+    "rustls-tls",
+    "rustls-tls-native-roots",
+    "system-proxy",
+] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

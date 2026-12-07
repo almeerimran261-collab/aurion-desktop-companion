@@ -30,6 +30,9 @@ pub enum LlmError {
     Timeout,
     #[error("Groq sent a reply I couldn't use.")]
     BadReply,
+    /// The saved key could not be used, so nothing was sent.
+    #[error("I couldn't read your API key. Save it again in Settings.")]
+    KeyUnreadable,
 }
 
 /// A language model that can be asked about one sentence.

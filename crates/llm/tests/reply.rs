@@ -87,6 +87,10 @@ fn error_messages_are_exact() {
         ),
         (LlmError::Timeout, "Groq took too long to answer."),
         (LlmError::BadReply, "Groq sent a reply I couldn't use."),
+        (
+            LlmError::KeyUnreadable,
+            "I couldn't read your API key. Save it again in Settings.",
+        ),
     ] {
         assert_eq!(error.to_string(), message);
     }

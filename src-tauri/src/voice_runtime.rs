@@ -16,8 +16,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use aurion_core::Assistant;
 use contracts::ActionResult;
+use milo_core::Assistant;
 use voice::{
     clean_transcript, to_whisper_samples, write_wav, CancelToken, Recorder, Recording, SttEngine,
     VoiceError, MAX_RECORDING_SECONDS,
@@ -389,10 +389,8 @@ impl Shared {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or_default();
-        self.temp_dir.join(format!(
-            "aurion-voice-{}-{nanos}-{n}.wav",
-            std::process::id()
-        ))
+        self.temp_dir
+            .join(format!("milo-voice-{}-{nanos}-{n}.wav", std::process::id()))
     }
 
     fn lock(&self) -> MutexGuard<'_, Session> {
@@ -411,7 +409,10 @@ impl Drop for TempWav<'_> {
     }
 }
 
-/// Deletes `aurion-voice-*.wav` files in `dir` last changed more than `max_age` before `now`
+/// Names a recording can start with: today's, and the one used when the app was AURION.
+const RECORDING_PREFIXES: [&str; 2] = ["milo-voice-", "aurion-voice-"];
+
+/// Deletes `milo-voice-*.wav` files (and old-name ones) in `dir` last changed more than `max_age` before `now`
 /// and returns how many it removed. Run at start-up: a crash or a forced quit during
 /// recognition can leave a recording behind. Nothing else is touched, only exact matches of
 /// that pattern that are plain files, and the age keeps another running instance's file safe.
@@ -423,7 +424,7 @@ pub fn sweep_stale_recordings(dir: &Path, now: SystemTime, max_age: Duration) ->
     for entry in entries.flatten() {
         let name = entry.file_name();
         let Some(name) = name.to_str() else { continue };
-        if !(name.starts_with("aurion-voice-") && name.ends_with(".wav")) {
+        if !(RECORDING_PREFIXES.iter().any(|p| name.starts_with(p)) && name.ends_with(".wav")) {
             continue;
         }
         let Ok(meta) = entry.metadata() else { continue };
@@ -446,7 +447,7 @@ fn remove_wav(path: &Path) {
     match std::fs::remove_file(path) {
         Ok(()) => {}
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-        Err(err) => eprintln!("aurion: could not delete a temporary recording: {err}"),
+        Err(err) => eprintln!("milo: could not delete a temporary recording: {err}"),
     }
 }
 
@@ -484,22 +485,23 @@ mod tests {
     }
 
     #[test]
-    fn the_sweep_deletes_only_old_aurion_voice_wavs() {
+    fn the_sweep_deletes_only_old_milo_voice_wavs() {
         let dir = tempfile::tempdir().unwrap();
         let old = Duration::from_secs(3600);
-        let stale = touch(dir.path(), "aurion-voice-1-2-3.wav", old);
-        let fresh = touch(dir.path(), "aurion-voice-1-2-4.wav", Duration::from_secs(5));
-        let other_ext = touch(dir.path(), "aurion-voice-1-2-3.txt", old);
+        let stale = touch(dir.path(), "milo-voice-1-2-3.wav", old);
+        let fresh = touch(dir.path(), "milo-voice-1-2-4.wav", Duration::from_secs(5));
+        let other_ext = touch(dir.path(), "milo-voice-1-2-3.txt", old);
         let other_name = touch(dir.path(), "notes.wav", old);
-        let no_prefix = touch(dir.path(), "my-aurion-voice-1.wav", old);
-        let folder = dir.path().join("aurion-voice-dir.wav");
+        let no_prefix = touch(dir.path(), "my-milo-voice-1.wav", old);
+        let old_name = touch(dir.path(), "aurion-voice-1-2-3.wav", old);
+        let folder = dir.path().join("milo-voice-dir.wav");
         std::fs::create_dir(&folder).unwrap();
 
         let removed =
             sweep_stale_recordings(dir.path(), SystemTime::now(), Duration::from_secs(120));
 
-        assert_eq!(removed, 1);
-        assert!(!stale.exists());
+        assert_eq!(removed, 2);
+        assert!(!stale.exists() && !old_name.exists());
         assert!(
             fresh.exists(),
             "a recording a second instance may be using stays"

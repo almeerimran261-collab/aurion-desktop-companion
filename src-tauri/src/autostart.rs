@@ -42,7 +42,7 @@ pub fn apply(app: &AppHandle, enabled: bool) -> Result<bool, String> {
 fn apply_with(launcher: &mut impl Launcher, enabled: bool) -> Result<bool, String> {
     let previous = launcher
         .is_enabled()
-        .map_err(|err| format!("Could not check whether AURION starts with Windows ({err})."))?;
+        .map_err(|err| format!("Could not check whether Milo starts with Windows ({err})."))?;
     if previous == enabled {
         return Ok(previous);
     }
@@ -162,24 +162,20 @@ mod tests {
 
     #[test]
     fn should_start_hidden_when_hidden_flag_present() {
-        assert!(started_hidden(&args(&["aurion.exe", "--hidden"])));
+        assert!(started_hidden(&args(&["milo.exe", "--hidden"])));
     }
 
     #[test]
     fn should_start_visible_without_the_flag() {
-        assert!(!started_hidden(&args(&["aurion.exe"])));
+        assert!(!started_hidden(&args(&["milo.exe"])));
         assert!(!started_hidden(&[]));
     }
 
     #[test]
     fn should_start_hidden_ignores_unrelated_arguments() {
-        assert!(!started_hidden(&args(&[
-            "aurion.exe",
-            "--verbose",
-            "hidden"
-        ])));
+        assert!(!started_hidden(&args(&["milo.exe", "--verbose", "hidden"])));
         assert!(started_hidden(&args(&[
-            "aurion.exe",
+            "milo.exe",
             "--verbose",
             "--hidden"
         ])));

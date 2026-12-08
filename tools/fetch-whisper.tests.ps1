@@ -22,7 +22,7 @@ if (-not (Test-Path -LiteralPath $scriptPath)) {
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
-$root = Join-Path ([IO.Path]::GetTempPath()) ("aurion-whisper-test-" + [guid]::NewGuid().ToString('N'))
+$root = Join-Path ([IO.Path]::GetTempPath()) ("milo-whisper-test-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $root | Out-Null
 
 function New-TempDir([string]$Name) {
@@ -48,7 +48,7 @@ function Get-DirNames([string]$Dir) {
 try {
     Write-Host 'Test-FileHash'
     $f = Join-Path $root 'sample.bin'
-    [IO.File]::WriteAllText($f, 'hello aurion')
+    [IO.File]::WriteAllText($f, 'hello milo')
     $sha = Get-Sha $f
     $size = (Get-Item -LiteralPath $f).Length
 
@@ -60,7 +60,7 @@ try {
     Assert-True (-not (Test-FileHash -Path $f -ExpectedSha256 $sha -ExpectedSize ($size + 1) -DeleteOnMismatch)) 'wrong size fails'
     Assert-True (-not (Test-Path -LiteralPath $f)) 'wrong size deletes the file with -DeleteOnMismatch'
 
-    [IO.File]::WriteAllText($f, 'hello aurion')
+    [IO.File]::WriteAllText($f, 'hello milo')
     Assert-True (-not (Test-FileHash -Path $f -ExpectedSha256 ('0' * 64) -ExpectedSize $size -DeleteOnMismatch)) 'wrong hash fails with -DeleteOnMismatch'
     Assert-True (-not (Test-Path -LiteralPath $f)) 'wrong hash deletes the file'
 
@@ -169,7 +169,7 @@ try {
     Assert-True ($rc -eq 1) 'non-https url is refused'
 
     # temp folder is cleaned up
-    $leftover = @(Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Directory -Filter 'aurion-whisper-dl-*' -ErrorAction SilentlyContinue)
+    $leftover = @(Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Directory -Filter 'milo-whisper-dl-*' -ErrorAction SilentlyContinue)
     Assert-True ($leftover.Count -eq 0) 'download temp folders are cleaned up'
 
     Write-Host 'Failure handling during install'
@@ -206,11 +206,11 @@ try {
     Assert-True ($r.Text -notmatch 'Voice is set up\.') 'locked destination never prints the success line'
     Assert-True ($r.Text -match 'whisper\.dll') 'locked destination failure names the file'
     Assert-True ([IO.File]::ReadAllText((Join-Path $vLock 'whisper-cli.exe')) -eq 'OLD EXE') 'whisper-cli.exe is replaced last, so it is still the old one'
-    Assert-True (@(Get-ChildItem -LiteralPath $vLock -Filter '*.aurion-part').Count -eq 0) 'no .aurion-part files left after a rename failure'
+    Assert-True (@(Get-ChildItem -LiteralPath $vLock -Filter '*.milo-part').Count -eq 0) 'no .milo-part files left after a rename failure'
 
     # (b) failure while staging the model leaves the voice folder byte-identical
     $vStage = New-OldVoiceDir 'voice-stagefail'
-    $blocker = [IO.File]::Open((Join-Path $vStage 'ggml-base.en.bin.aurion-part'), 'Create', 'ReadWrite', 'None')
+    $blocker = [IO.File]::Open((Join-Path $vStage 'ggml-base.en.bin.milo-part'), 'Create', 'ReadWrite', 'None')
     try {
         $before = Get-Snapshot $vStage
         $r = Invoke-Capture ($splatBase + @{ VoiceDir = $vStage })
@@ -231,7 +231,7 @@ try {
 
     # (d) dot-sourcing must not leak strict mode into the caller
     $leak = $false
-    try { $null = $aurionUndefinedVariable } catch { $leak = $true }
+    try { $null = $miloUndefinedVariable } catch { $leak = $true }
     Assert-True (-not $leak) 'dot-sourcing does not leave Set-StrictMode on in the caller'
 
     # (e) .gitignore hides the runtime folder at the repo root only
@@ -243,8 +243,8 @@ try {
         }
         & git -C $repo check-ignore -q -- 'voice/x' 2>$null
         Assert-True ($LASTEXITCODE -eq 0) '.gitignore hides voice/x at the repo root'
-        & git -C $repo check-ignore -q -- 'aurion-voice-1.wav' 2>$null
-        Assert-True ($LASTEXITCODE -eq 0) '.gitignore hides aurion-voice-*.wav'
+        & git -C $repo check-ignore -q -- 'milo-voice-1.wav' 2>$null
+        Assert-True ($LASTEXITCODE -eq 0) '.gitignore hides milo-voice-*.wav'
     }
 
     Write-Host 'Script as a separate process (-VerifyOnly with wrong files)'
@@ -252,11 +252,11 @@ try {
     [IO.File]::WriteAllText((Join-Path $voiceProc 'ggml-base.en.bin'), 'not the real model')
     [IO.File]::WriteAllText((Join-Path $voiceProc 'whisper-cli.exe'), 'not the real exe')
     $hostExe = (Get-Process -Id $PID).Path
-    $env:AURION_VOICE_DIR = $voiceProc
+    $env:MILO_VOICE_DIR = $voiceProc
     try {
         & $hostExe -NoProfile -ExecutionPolicy Bypass -File $scriptPath -VerifyOnly *> $null
         $code = $LASTEXITCODE
-    } finally { Remove-Item Env:\AURION_VOICE_DIR -ErrorAction SilentlyContinue }
+    } finally { Remove-Item Env:\MILO_VOICE_DIR -ErrorAction SilentlyContinue }
     Assert-True ($code -eq 1) 'script -VerifyOnly exits 1 on wrong files'
     Assert-True (Test-Path -LiteralPath (Join-Path $voiceProc 'ggml-base.en.bin')) 'script -VerifyOnly left the files alone'
 }

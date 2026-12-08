@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use aurion_core::Assistant;
+use milo_core::Assistant;
 use tauri::{AppHandle, Manager};
 
 use crate::voice_runtime::VoiceRuntime;

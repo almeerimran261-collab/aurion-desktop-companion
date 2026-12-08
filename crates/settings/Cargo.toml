@@ -1,6 +1,6 @@
 [package]
 name = "settings"
-description = "Loads, validates and saves AURION user settings"
+description = "Loads, validates and saves Milo user settings"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

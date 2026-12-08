@@ -167,7 +167,7 @@ describe("SettingsView", () => {
 
     expect(await screen.findByLabelText("Push-to-talk key")).toHaveValue("Ctrl+Alt+B");
     expect(screen.getByLabelText("Speak replies aloud")).not.toBeChecked();
-    expect(screen.getByLabelText("Start AURION when I sign in to Windows")).toBeChecked();
+    expect(screen.getByLabelText("Start Milo when I sign in to Windows")).toBeChecked();
   });
 
   it("toggling_speak_replies_and_start_with_windows_changes_the_payload", async () => {
@@ -176,7 +176,7 @@ describe("SettingsView", () => {
     await screen.findByLabelText("Shortcut");
 
     await userEvent.click(screen.getByLabelText("Speak replies aloud"));
-    await userEvent.click(screen.getByLabelText("Start AURION when I sign in to Windows"));
+    await userEvent.click(screen.getByLabelText("Start Milo when I sign in to Windows"));
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() =>

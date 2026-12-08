@@ -1,4 +1,4 @@
-//! Shared types between the AURION Rust backend and the TypeScript UI.
+//! Shared types between the Milo Rust backend and the TypeScript UI.
 //!
 //! Every type derives `ts_rs::TS`; running `cargo test -p contracts` regenerates
 //! the TypeScript definitions into `ui/src/generated/`.
@@ -100,7 +100,7 @@ pub const DEFAULT_SHORTCUT: &str = "Ctrl+Alt+A";
 /// Push-to-talk shortcut used when the user has not chosen one.
 pub const DEFAULT_PUSH_TO_TALK: &str = "Ctrl+Alt+V";
 
-/// An app the user allows AURION to open: a name and the full path of its `.exe`.
+/// An app the user allows Milo to open: a name and the full path of its `.exe`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct AppEntry {
@@ -108,7 +108,7 @@ pub struct AppEntry {
     pub path: String,
 }
 
-/// A website alias the user allows AURION to open.
+/// A website alias the user allows Milo to open.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct SiteEntry {

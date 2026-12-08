@@ -1,14 +1,14 @@
 <#
 .SYNOPSIS
-  Sets up offline speech recognition (whisper.cpp + a model) for AURION. You run this yourself, once.
+  Sets up offline speech recognition (whisper.cpp + a model) for Milo. You run this yourself, once.
 
 .DESCRIPTION
   Downloads the pinned whisper.cpp release and model over HTTPS to a temp folder, refuses to continue
   unless each file's size and SHA-256 match the pinned values below, then installs whisper-cli.exe, its
-  DLLs and the model into %APPDATA%\dev.aurion.desktop\voice\. Nothing downloaded is ever executed.
+  DLLs and the model into %APPDATA%\dev.milo.desktop\voice\. Nothing downloaded is ever executed.
 
   -VerifyOnly  checks the files already in the voice folder and downloads nothing.
-  -Model       base.en (default, what AURION reads) or small.en (more accurate, bigger; see tools\README.md).
+  -Model       base.en (default, what Milo reads) or small.en (more accurate, bigger; see tools\README.md).
 
   Run:  powershell -NoProfile -ExecutionPolicy Bypass -File tools\fetch-whisper.ps1
 #>
@@ -21,7 +21,7 @@ param(
 
 # =====================================================================================================
 # PINNED VALUES - the ONLY place URLs, sizes and hashes live. To bump a version, edit this block only.
-# They are deliberately not parameters and not read from the environment. (The only env var, AURION_VOICE_DIR,
+# They are deliberately not parameters and not read from the environment. (The only env var, MILO_VOICE_DIR,
 # is a test/override hook for the voice folder; it cannot change any pin or URL.)
 # =====================================================================================================
 $script:Pins = @{
@@ -51,9 +51,9 @@ $script:Pins = @{
 $script:MaxExtractedBytes = 500MB   # zip-bomb guard on the uncompressed size of what we extract
 
 function Get-DefaultVoiceDir {
-    # AURION_VOICE_DIR is a test/override hook for the voice FOLDER only; it cannot change pins or URLs.
-    if ($env:AURION_VOICE_DIR) { return $env:AURION_VOICE_DIR }
-    return (Join-Path $env:APPDATA 'dev.aurion.desktop\voice')
+    # MILO_VOICE_DIR is a test/override hook for the voice FOLDER only; it cannot change pins or URLs.
+    if ($env:MILO_VOICE_DIR) { return $env:MILO_VOICE_DIR }
+    return (Join-Path $env:APPDATA 'dev.milo.desktop\voice')
 }
 
 function Format-Size([long]$Bytes) {
@@ -138,7 +138,7 @@ function Expand-WhisperZip {
 function Install-StagedFile {
     # Copy to a .part name inside the voice folder, then rename into place.
     param([Parameter(Mandatory)][string]$Source, [Parameter(Mandatory)][string]$Dest)
-    $part = $Dest + '.aurion-part'
+    $part = $Dest + '.milo-part'
     try {
         Copy-Item -LiteralPath $Source -Destination $part -Force -ErrorAction Stop
         Move-Item -LiteralPath $part -Destination $Dest -Force -ErrorAction Stop
@@ -188,7 +188,7 @@ function Invoke-WhisperSetup {
 
     if ($VerifyOnly) { return (Invoke-VerifyOnly -VoiceDir $VoiceDir -ModelPin $modelPin) }
 
-    $tmp = Join-Path ([IO.Path]::GetTempPath()) ('aurion-whisper-dl-' + [guid]::NewGuid().ToString('N'))
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) ('milo-whisper-dl-' + [guid]::NewGuid().ToString('N'))
     try {
         foreach ($u in @($zipPin.Url, $modelPin.Url)) {
             if (-not $u.StartsWith('https://', [StringComparison]::OrdinalIgnoreCase)) { throw "Refusing non-HTTPS url: $u" }
@@ -217,14 +217,14 @@ function Invoke-WhisperSetup {
 
         New-Item -ItemType Directory -Path $VoiceDir -Force -ErrorAction Stop | Out-Null
 
-        # Step 1: stage EVERY file as <name>.aurion-part in the voice folder. A failure here touches no real file.
+        # Step 1: stage EVERY file as <name>.milo-part in the voice folder. A failure here touches no real file.
         $exeName = @($extracted | Where-Object { $_ -ieq 'whisper-cli.exe' })[0]
         $dllNames = @($extracted | Where-Object { $_ -ine 'whisper-cli.exe' })
         $plan = @()
         foreach ($n in $dllNames) { $plan += , @{ Name = $n; Source = (Join-Path $stage $n) } }
         $plan += , @{ Name = $exeName; Source = (Join-Path $stage $exeName) }
         $plan += , @{ Name = $modelPin.FileName; Source = $modelFile }
-        foreach ($item in $plan) { $item.Dest = Join-Path $VoiceDir $item.Name; $item.Part = $item.Dest + '.aurion-part' }
+        foreach ($item in $plan) { $item.Dest = Join-Path $VoiceDir $item.Name; $item.Part = $item.Dest + '.milo-part' }
         try {
             foreach ($item in $plan) { Copy-Item -LiteralPath $item.Source -Destination $item.Part -Force -ErrorAction Stop }
 
@@ -238,7 +238,7 @@ function Invoke-WhisperSetup {
                     Move-Item -LiteralPath $item.Part -Destination $item.Dest -Force -ErrorAction Stop
                 } catch {
                     $done = if ($replaced.Count -gt 0) { $replaced -join ', ' } else { '(none)' }
-                    throw "Could not replace $($item.Name): $($_.Exception.Message) Already replaced in this run: $done. The voice folder may hold a mix of old and new files; close AURION and run the script again."
+                    throw "Could not replace $($item.Name): $($_.Exception.Message) Already replaced in this run: $done. The voice folder may hold a mix of old and new files; close Milo and run the script again."
                 }
                 $replaced += $item.Name
             }
@@ -258,7 +258,7 @@ function Invoke-WhisperSetup {
         }
 
         if ($Model -ne 'base.en') {
-            Write-Host "Note: AURION currently reads ggml-base.en.bin only. $($modelPin.FileName) is installed next to it but is NOT used unless the app is configured for it."
+            Write-Host "Note: Milo currently reads ggml-base.en.bin only. $($modelPin.FileName) is installed next to it but is NOT used unless the app is configured for it."
         }
         Write-Host 'Voice is set up.'
         return 0

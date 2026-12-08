@@ -1,4 +1,4 @@
-# Contributing to AURION
+# Contributing to Milo
 
 ## Workflow
 

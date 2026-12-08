@@ -1,4 +1,4 @@
-//! Voice input and output for AURION.
+//! Voice input and output for Milo.
 
 mod audio;
 mod recorder;

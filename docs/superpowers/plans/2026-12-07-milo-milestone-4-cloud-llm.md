@@ -1,10 +1,10 @@
-# AURION Milestone 4: Cloud Language Model Implementation Plan
+# Milo Milestone 4: Cloud Language Model Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Sentences AURION does not understand can be answered by a cloud model, or turned into one action that runs only after the user confirms it.
+**Goal:** Sentences Milo does not understand can be answered by a cloud model, or turned into one action that runs only after the user confirms it.
 
-**Architecture:** A new `llm` crate holds the provider trait and the Groq adapter. `aurion-core` asks it only when the router cannot handle a sentence, maps the reply to an `Intent`, validates it with `safety`, and holds it in a new `Confirming` state until the UI says Yes.
+**Architecture:** A new `llm` crate holds the provider trait and the Groq adapter. `milo-core` asks it only when the router cannot handle a sentence, maps the reply to an `Intent`, validates it with `safety`, and holds it in a new `Confirming` state until the UI says Yes.
 
 **Tech Stack:** Rust (workspace), `reqwest` (blocking, rustls), `keyring` (Windows Credential Manager), `dirs` (known folders), Tauri 2, React + TypeScript, Vitest.
 
@@ -138,7 +138,7 @@ pub trait SecretStore: Send + Sync {
     fn set(&self, key: &str) -> Result<(), String>;
     fn delete(&self) -> Result<(), String>;          // deleting a missing key is Ok
 }
-pub struct CredentialStore;                          // service "dev.aurion.desktop", user "groq-api-key"
+pub struct CredentialStore;                          // service "dev.milo.desktop", user "groq-api-key"
 pub struct MemoryStore;                              // in testing.rs, impl Default
 pub fn clean_key(raw: &str) -> Result<String, String>; // trimmed; 1..=200 printable ASCII, no spaces
 pub struct Groq;
@@ -162,7 +162,7 @@ impl LlmProvider for Groq
 - [ ] **Step 2:** `cargo test -p llm` fails.
 - [ ] **Step 3: Implement.** Build the `reqwest::blocking::Client` inside `ask` (it must not be created or dropped on an async runtime thread), redirect policy none, `bearer_auth` (marks the header sensitive). Read at most 64 KiB + 1 bytes of the body. Discard `reqwest`'s own error text; map only by kind.
 - [ ] **Step 4:** Tests and workspace checks pass.
-- [ ] **Step 5:** `examples/ask.rs`: `cargo run -p llm --example ask -- "what is a linked list"` uses `CredentialStore` and prints kind and value or the error; with no saved key it prints "No key saved. Add it in AURION's Settings." Do not run it in this task (it makes a real request).
+- [ ] **Step 5:** `examples/ask.rs`: `cargo run -p llm --example ask -- "what is a linked list"` uses `CredentialStore` and prints kind and value or the error; with no saved key it prints "No key saved. Add it in Milo's Settings." Do not run it in this task (it makes a real request).
 - [ ] **Step 6:** Commit `feat(llm): Groq adapter and Credential Manager key storage`.
 
 ---
@@ -340,7 +340,7 @@ CloudSettings({ enabled, onChange }: { enabled: boolean; onChange: (on: boolean)
 useAssistant(): { .., pending: Confirmation | null, answer(yes: boolean): Promise<void>, clearChat(): Promise<void> }
 ```
 Copy, exactly:
-- Switch: "Use cloud model (Groq)". Beside it: "When on, sentences AURION doesn't understand are sent to Groq, with your last few exchanges and the names of your apps and sites. No audio, files or paths are sent."
+- Switch: "Use cloud model (Groq)". Beside it: "When on, sentences Milo doesn't understand are sent to Groq, with your last few exchanges and the names of your apps and sites. No audio, files or paths are sent."
 - Key: label "Groq API key" (`type="password"`), buttons "Save key", "Delete key", status "A key is saved." / "No key saved."
 - Answer label: "From the cloud model (Groq)"; button "Clear chat".
 
@@ -364,4 +364,4 @@ Key save and delete act at once, independent of the settings Save button; the fi
 - [ ] **Step 4:** Check every claim against the code; run all workspace and UI checks.
 - [ ] **Step 5:** Commit `docs: cloud model setup, privacy and manual checks`.
 
-After the last task (controller, not the implementer): whole-branch review; then ask before pushing and opening the pull request; update `D:\AURION-Vault` and make the Milestone 4 PDF after the manual checks, which need the user's own key.
+After the last task (controller, not the implementer): whole-branch review; then ask before pushing and opening the pull request; update `D:\Milo-Vault` and make the Milestone 4 PDF after the manual checks, which need the user's own key.

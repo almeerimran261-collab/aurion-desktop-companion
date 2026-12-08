@@ -1,4 +1,4 @@
-//! AURION core: the assistant state machine and the command pipeline.
+//! Milo core: the assistant state machine and the command pipeline.
 
 mod cloud;
 pub mod fallback;

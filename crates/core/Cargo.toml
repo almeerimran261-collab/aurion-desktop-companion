@@ -1,5 +1,5 @@
 [package]
-name = "aurion-core"
+name = "milo-core"
 description = "Assistant state machine and command pipeline"
 version.workspace = true
 edition.workspace = true

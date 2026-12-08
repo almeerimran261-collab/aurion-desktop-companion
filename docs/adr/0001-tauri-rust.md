@@ -4,7 +4,7 @@ Status: accepted (2026-12-02)
 
 ## Context
 
-AURION is a Windows desktop assistant that opens apps, files and sites, and later adds voice, an LLM and an editor integration. It must be safe (an LLM must never run arbitrary commands), responsive, and reliable for daily personal use. The team of three knows programming, ML and Git, has no Rust experience, and chose to learn Rust on this project. Laptops have 16 GB RAM and no GPU.
+Milo is a Windows desktop assistant that opens apps, files and sites, and later adds voice, an LLM and an editor integration. It must be safe (an LLM must never run arbitrary commands), responsive, and reliable for daily personal use. The team of three knows programming, ML and Git, has no Rust experience, and chose to learn Rust on this project. Laptops have 16 GB RAM and no GPU.
 
 ## Options considered
 

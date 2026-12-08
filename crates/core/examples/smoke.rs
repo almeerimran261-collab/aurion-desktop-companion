@@ -1,16 +1,16 @@
 //! Manual acceptance check with the REAL Windows adapter.
 //!
-//! Run: `cargo run -p aurion-core --example smoke`
+//! Run: `cargo run -p milo-core --example smoke`
 //! This really opens a browser tab, Notepad and an Explorer window, and writes an audit log
 //! into the temp folder. It exits non-zero if any expected outcome is wrong.
 
 use actions::WindowsAdapter;
-use aurion_core::Assistant;
 use contracts::ActionResult;
+use milo_core::Assistant;
 use safety::{AuditLog, SafetyConfig};
 
 fn main() {
-    let audit_path = std::env::temp_dir().join("aurion-smoke-audit.jsonl");
+    let audit_path = std::env::temp_dir().join("milo-smoke-audit.jsonl");
     let _ = std::fs::remove_file(&audit_path);
     let assistant = Assistant::new(
         SafetyConfig::default_windows(),

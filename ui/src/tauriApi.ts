@@ -8,7 +8,7 @@ import type { AssistantEvent } from "./generated/AssistantEvent";
 /** Must match `EVENT_NAME` in src-tauri. */
 export const EVENT_NAME = "assistant://event";
 /** Must match `FOCUS_EVENT` in src-tauri/src/shortcut.rs. */
-export const FOCUS_EVENT = "aurion://focus-input";
+export const FOCUS_EVENT = "milo://focus-input";
 
 export function submitCommand(text: string): Promise<ActionResult> {
   return invoke<ActionResult>("submit_command", { text });

@@ -4,6 +4,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/); versions follow 
 
 ## [Unreleased]
 
+### Changed
+- The project is now called **Milo** (it was AURION). The data folder is now `%APPDATA%\dev.milo.desktop`. On first start Milo copies your settings, audit log and voice files from the old folder and moves your saved Groq key. See "Coming from AURION" in the README.
+
 ### Added
 - Milestone 4: an optional cloud language model (Groq), off by default. A sentence the built-in commands can't handle can be answered in words or turned into one suggested action.
 - Suggestions pass the same safety check as typed commands and run only after you click **Yes**. The question (state `Confirming`) is dropped on No, Esc, a new command, push-to-talk, hiding or minimizing the window, turning cloud use off, or after 60 seconds.
@@ -15,16 +18,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/); versions follow 
 - New `llm` crate: provider interface, Groq adapter, strict reply parsing and key storage, with fakes for tests.
 - Audit entries now record `source` (`rules` or `cloud`) and `decision`. Answer text is not logged.
 - README: cloud setup, what is sent, privacy notes and a manual check list.
-- Milestone 3: voice. Hold the push-to-talk key (default `Ctrl+Alt+V`), speak, release, and AURION runs what you said through the same router and safety checks as typed text.
+- Milestone 3: voice. Hold the push-to-talk key (default `Ctrl+Alt+V`), speak, release, and Milo runs what you said through the same router and safety checks as typed text.
 - New `voice` crate: microphone recording (30 second cap), offline speech recognition through a separate `whisper-cli` program, and text to speech, each behind a small interface so they can be replaced or faked in tests.
 - `Listening` and `Speaking` states are now used: Listening while the key is held, Speaking while a reply is read aloud. Esc or the Cancel button stops recording, recognition and speech. (Typing or saying the word "cancel" only resets the display to Idle; it does not stop a recording or recognition already in progress.)
 - A "Microphone is on. Release the key to send." indicator, shown from key press until the result is ready (recognition included). The window is shown whenever recording starts, and hiding, closing or minimizing the window (or using the tray icon or summon key to hide it) while recording stops the microphone.
 - Spoken replies for voice commands (typed commands stay silent). Settings has a push-to-talk key field and a "Speak replies aloud" switch.
-- Settings option "Start AURION when I sign in to Windows" (starts hidden in the tray).
+- Settings option "Start Milo when I sign in to Windows" (starts hidden in the tray).
 - NSIS installer target (`pnpm.cmd -C ui tauri build`) and a smoke test checklist in the README.
 - `tools\fetch-whisper.ps1`: user-run script that downloads whisper.cpp and the speech model (about 160 MB, once), verifies size and SHA-256, and installs them into the app data folder. See `tools/README.md`.
-- Milestone 2: configurable global shortcut (default `Ctrl+Alt+Space`) that summons AURION and focuses the command box; press again to hide.
-- Settings screen to add or remove your own apps (full path to an `.exe`) and sites, and to change the shortcut. Settings live in `%APPDATA%\dev.aurion.desktop\settings.json`; a damaged file is kept as `settings.json.bad` and defaults are used with a warning.
+- Milestone 2: configurable global shortcut (default `Ctrl+Alt+Space`) that summons Milo and focuses the command box; press again to hide.
+- Settings screen to add or remove your own apps (full path to an `.exe`) and sites, and to change the shortcut. Settings live in `%APPDATA%\dev.milo.desktop\settings.json`; a damaged file is kept as `settings.json.bad` and defaults are used with a warning.
 - Changes apply immediately without a restart; a command already running keeps the settings it started with.
 - Escape cancels a running command, or hides the window when idle.
 - New `settings` crate (load, validate, save, merge into the allowlist).
@@ -32,7 +35,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/); versions follow 
 ### Changed
 - Voice and typed text no longer always stay on your computer: with cloud use on, some of it is sent to Groq (audio never is). With cloud use off, which is the default, behaviour is unchanged.
 - The default summon shortcut is now `Ctrl+Alt+A` (was `Ctrl+Alt+Space`, which clashes with another app). Only the default changed: if you saved settings in Milestone 2 you keep your saved `Ctrl+Alt+Space`; change it in Settings if it clashes with the Claude desktop app.
-- Commands rejected because AURION is busy are now recorded in the audit log.
+- Commands rejected because Milo is busy are now recorded in the audit log.
 - `open` crate pinned to `>=5.4.5`; the UI test script no longer passes with zero tests.
 
 - Milestone 1 walking skeleton: typed commands (`open <app>`, `open <site>`, `open folder`, `open file`, `cancel`) flow through router, safety validation and a Windows launcher.

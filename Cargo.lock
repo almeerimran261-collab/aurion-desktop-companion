@@ -119,40 +119,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 
 [[package]]
-name = "aurion-app"
-version = "0.1.0"
-dependencies = [
- "actions",
- "aurion-core",
- "contracts",
- "llm",
- "safety",
- "settings",
- "tauri",
- "tauri-build",
- "tauri-plugin-autostart",
- "tauri-plugin-global-shortcut",
- "tempfile",
- "voice",
-]
-
-[[package]]
-name = "aurion-core"
-version = "0.1.0"
-dependencies = [
- "actions",
- "contracts",
- "dirs 7.0.0",
- "llm",
- "router",
- "safety",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "voice",
-]
-
-[[package]]
 name = "auto-launch"
 version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2275,6 +2241,40 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "488016bfae457b036d996092f6cb448677611ce4449e970ceaf42695203f218a"
 dependencies = [
  "autocfg",
+]
+
+[[package]]
+name = "milo-app"
+version = "0.1.0"
+dependencies = [
+ "actions",
+ "contracts",
+ "llm",
+ "milo-core",
+ "safety",
+ "settings",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-autostart",
+ "tauri-plugin-global-shortcut",
+ "tempfile",
+ "voice",
+]
+
+[[package]]
+name = "milo-core"
+version = "0.1.0"
+dependencies = [
+ "actions",
+ "contracts",
+ "dirs 7.0.0",
+ "llm",
+ "router",
+ "safety",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "voice",
 ]
 
 [[package]]

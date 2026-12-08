@@ -1,11 +1,11 @@
-//! Tauri commands exposed to the UI. Thin wrappers over `aurion_core::Assistant`.
+//! Tauri commands exposed to the UI. Thin wrappers over `milo_core::Assistant`.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use aurion_core::Assistant;
 use contracts::{ActionResult, SettingsSnapshot, UserSettings};
 use llm::SecretStore;
+use milo_core::Assistant;
 use tauri::{AppHandle, Manager, State};
 
 use crate::autostart;

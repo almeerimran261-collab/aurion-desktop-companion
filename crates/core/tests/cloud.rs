@@ -8,10 +8,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use actions::OsAdapter;
-use aurion_core::{Assistant, KnownFolders};
 use contracts::{ActionResult, AssistantEvent, AssistantState, Confirmation};
 use llm::testing::{reply, FakeProvider};
 use llm::{Exchange, KeyStatus, LlmError, LlmReply, ReplyKind};
+use milo_core::{Assistant, KnownFolders};
 use safety::{AuditLog, SafetyConfig};
 use voice::testing::FakeTts;
 use voice::{TtsEngine, VoiceError};
@@ -736,7 +736,7 @@ fn cancel_new_command_push_to_talk_hide_expiry_and_cloud_off_drop_the_question()
 
 #[test]
 fn an_expired_question_cannot_be_confirmed() {
-    assert_eq!(aurion_core::CONFIRM_TIMEOUT, Duration::from_secs(60));
+    assert_eq!(milo_core::CONFIRM_TIMEOUT, Duration::from_secs(60));
     let f = fixture_built(
         FakeProvider::new(vec![suggestion(ReplyKind::OpenApp, "notepad")]),
         MockOs::default(),

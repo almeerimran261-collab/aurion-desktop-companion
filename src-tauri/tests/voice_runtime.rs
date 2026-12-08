@@ -8,11 +8,11 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use actions::OsAdapter;
-use aurion_app_lib::voice_runtime::VoiceRuntime;
-use aurion_core::{Assistant, KnownFolders};
 use contracts::{ActionResult, AssistantEvent, AssistantState};
 use llm::testing::{reply, FakeProvider};
 use llm::ReplyKind;
+use milo_app_lib::voice_runtime::VoiceRuntime;
+use milo_core::{Assistant, KnownFolders};
 use safety::{AuditLog, SafetyConfig};
 use voice::testing::FakeRecorder;
 use voice::{CancelToken, Recorder, Recording, SttEngine, VoiceError, WhisperCli};

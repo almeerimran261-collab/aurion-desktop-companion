@@ -1,6 +1,6 @@
 //! Loads, validates and saves the user's settings, and merges them into the allowlist.
 //!
-//! Settings can only widen what AURION may open by explicit user choice (an app path or a
+//! Settings can only widen what Milo may open by explicit user choice (an app path or a
 //! site address), and every entry is checked here before it is ever saved or used.
 
 use std::collections::HashSet;
@@ -260,7 +260,7 @@ fn validate_shortcut(shortcut: &str) -> Result<(), SettingsError> {
     }
     // The same parser the app registers shortcuts with, so "valid" means "can be registered".
     if shortcut.parse::<global_hotkey::hotkey::HotKey>().is_err() {
-        return invalid(format!("AURION does not know that key combination. {hint}"));
+        return invalid(format!("Milo does not know that key combination. {hint}"));
     }
     Ok(())
 }

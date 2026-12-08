@@ -56,7 +56,7 @@ pub fn request_body(request: &LlmRequest) -> Value {
         "response_format": {
             "type": "json_schema",
             "json_schema": {
-                "name": "aurion_reply",
+                "name": "milo_reply",
                 "strict": true,
                 "schema": {
                     "type": "object",
@@ -86,16 +86,16 @@ fn cap(text: &str) -> &str {
 
 fn system_prompt(request: &LlmRequest) -> String {
     format!(
-        r"You are the language model behind AURION, a Windows desktop assistant.
+        r"You are the language model behind Milo, a Windows desktop assistant.
 Reply with `kind` and `value`.
 - `answer`: `value` is your reply in plain text.
 - `open_app`: `value` is one of the app names listed below.
 - `open_site`: `value` is one of the site names listed below, or an http(s) address.
 - `open_folder` and `open_file`: `value` is a folder or file path. It may be written as Desktop|Documents|Downloads|Pictures|Music|Videos, optionally followed by `\` and a relative path, or as a full path.
 Use an `open_*` kind only when the user asks to open something.
-Never claim to have done anything: AURION asks the user before it opens anything.
+Never claim to have done anything: Milo asks the user before it opens anything.
 When unsure, use `answer` and ask.
-A line such as [outcome: shown] after an earlier reply is a note from AURION about what happened; do not write it yourself.
+A line such as [outcome: shown] after an earlier reply is a note from Milo about what happened; do not write it yourself.
 
 App names: {}
 Site names: {}",

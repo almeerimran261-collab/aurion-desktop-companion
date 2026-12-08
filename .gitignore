@@ -26,4 +26,4 @@ models/
 
 # Voice runtime and test recordings (never commit)
 /voice/
-aurion-voice-*.wav
+milo-voice-*.wav

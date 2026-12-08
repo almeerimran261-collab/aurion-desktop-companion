@@ -10,7 +10,7 @@ fn main() {
         let _ = fs::create_dir_all(dist);
         let _ = fs::write(
             &index,
-            "<!doctype html><title>AURION</title><p>UI not built. Run: pnpm.cmd -C ui build</p>",
+            "<!doctype html><title>Milo</title><p>UI not built. Run: pnpm.cmd -C ui build</p>",
         );
     }
     tauri_build::build()

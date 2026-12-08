@@ -1548,3 +1548,46 @@ fn a_spoken_question_is_answered_aloud() {
     }));
     assert_eq!(finished(&f.events), vec![result]);
 }
+
+#[test]
+fn a_command_cancelled_before_it_is_sent_sends_nothing() {
+    let (entered_tx, entered) = std::sync::mpsc::channel();
+    let (go, go_rx) = std::sync::mpsc::channel::<()>();
+    let entered_tx = Mutex::new(entered_tx);
+    let go_rx = Mutex::new(go_rx);
+    let reads = AtomicUsize::new(0);
+    let f = fixture_built(
+        FakeProvider::new(answers(&["never sent"])),
+        MockOs::default(),
+        KnownFolders::default(),
+        move |a| {
+            a.with_app_lister(Box::new(move || {
+                // The fixture's own first reading goes through; the command's reading blocks
+                // until the test has cancelled.
+                if reads.fetch_add(1, Ordering::SeqCst) > 0 {
+                    entered_tx.lock().unwrap().send(()).unwrap();
+                    go_rx.lock().unwrap().recv().unwrap();
+                }
+                Ok(tools())
+            }))
+        },
+    );
+    f.assistant.set_cloud_enabled(true);
+    let running = spawn_submit(&f, "open banana");
+
+    entered.recv().unwrap();
+    f.assistant.cancel();
+    go.send(()).unwrap();
+    let result = running.join().unwrap();
+
+    assert_eq!(result, failed("Cancelled, so nothing was sent to Groq."));
+    assert_eq!(
+        f.provider.requests().len(),
+        0,
+        "the provider is never asked"
+    );
+    assert!(os_calls(&f).is_empty());
+    assert_eq!(f.assistant.state(), AssistantState::Idle);
+    assert_eq!(decisions(&f), ["dropped"]);
+    assert!(finished(&f.events).is_empty());
+}

@@ -36,6 +36,8 @@ pub type AppLister = Box<dyn Fn() -> io::Result<Vec<InstalledApp>> + Send + Sync
 const AUDIT_INPUT_MAX_CHARS: usize = 1000;
 /// The audit decision of an action that ran without a question.
 pub(crate) const RUN_AT_ONCE: &str = "auto";
+/// A typed or spoken command cancelled before it ran or its question was shown.
+pub(crate) const CANCELLED_MESSAGE: &str = "Cancelled, so nothing was opened.";
 const BUSY_MESSAGE: &str = "I'm busy with another command. Try again in a moment.";
 const NOT_LISTENING_MESSAGE: &str = "I'm not listening. Hold the talk key and try again.";
 /// A typed "yes" or "no" that dropped an open question: only the buttons answer one.
@@ -541,6 +543,15 @@ impl Assistant {
         };
         if safety::needs_confirmation(&action) {
             return self.ask_about(text, intent, action, generation, voice);
+        }
+        // Cancelled before the launch started: nothing runs. A cancel from here on disowns
+        // the command but cannot stop the launch. No lock is held while it runs.
+        if !self.owns(generation) {
+            let dropped = ActionResult::Failed {
+                reason: CANCELLED_MESSAGE.into(),
+            };
+            self.record_audit_from(text, intent, &dropped, Source::Rules, Some("dropped"));
+            return dropped;
         }
         let result = actions::execute(&action, self.os.as_ref());
         self.record_audit_from(text, intent, &result, Source::Rules, Some(RUN_AT_ONCE));

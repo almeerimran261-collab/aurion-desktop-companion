@@ -38,7 +38,7 @@ Apps you added in Settings, and the built-in ones, run at once whatever they are
 
 - A misheard, mistyped or wrongly guessed request opens immediately. With the cloud model on, that includes a web address, folder or file of an allowed type that the model chose.
 - The ask-first list is a block list and **cannot be complete**. It is recognition by name or program file only, so some tools may open without asking on any Windows (for example a Linux distribution or interpreter not named above). The name rules are English only and Store apps give no program file, so this is more likely on a Windows in another language.
-- A launch that is already starting **cannot be cancelled**. Once Milo has begun on a typed or spoken command that needs no question, `Esc` or **Cancel** does not stop it opening; it only stops the result being shown. A cloud suggestion is dropped if you cancel before Milo starts opening it.
+- A launch that is already starting **cannot be cancelled**. `Esc` or **Cancel** before Milo starts opening something stops it, whether it was typed, spoken or suggested by the cloud model; once the launch has started, it only stops the result being shown.
 - Windows still shows its own permission prompt for anything that needs administrator rights. Milo cannot answer it.
 
 ### The question

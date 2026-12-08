@@ -1310,3 +1310,50 @@ fn an_ambiguous_name_is_shown_but_its_matches_are_not_audited() {
     }
     assert!(!text.contains("id-"), "{text}");
 }
+
+/// A lister that says when it is entered, then blocks until the test lets it go, and then
+/// lists `app`. The test lets it go only after it has called `cancel`.
+fn blocking_lister(
+    app: InstalledApp,
+) -> (
+    impl Fn() -> io::Result<Vec<InstalledApp>> + Send + Sync + 'static,
+    std::sync::mpsc::Receiver<()>,
+    std::sync::mpsc::Sender<()>,
+) {
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
+    let entered_tx = Mutex::new(entered_tx);
+    let go_rx = Mutex::new(go_rx);
+    let lister = move || {
+        entered_tx.lock().unwrap().send(()).unwrap();
+        go_rx.lock().unwrap().recv().unwrap();
+        Ok(vec![app.clone()])
+    };
+    (lister, entered_rx, go_tx)
+}
+
+#[test]
+fn a_command_cancelled_before_it_launches_opens_nothing() {
+    let os = MockOs::default();
+    let (lister, entered, go) = blocking_lister(installed("Foo Paint", "foo-id"));
+    let f = fixture_listing(os.clone(), lister);
+    let assistant = Arc::clone(&f.assistant);
+    let running = std::thread::spawn(move || assistant.submit("open foo paint"));
+
+    // The unknown name makes the command read the list; cancel while it does.
+    entered.recv().unwrap();
+    f.assistant.cancel();
+    go.send(()).unwrap();
+    let result = running.join().unwrap();
+
+    assert_eq!(
+        result,
+        ActionResult::Failed {
+            reason: "Cancelled, so nothing was opened.".into()
+        }
+    );
+    assert!(os.calls.lock().unwrap().is_empty());
+    assert_eq!(f.assistant.state(), AssistantState::Idle);
+    assert_eq!(decisions(&f.audit_path), ["dropped"]);
+    assert_eq!(finished_count(&f.events), 0);
+}

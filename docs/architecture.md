@@ -41,7 +41,7 @@ A validated action runs at once. The one exception: when `safety::needs_confirma
 
 It is a block list and cannot be complete: some tools may open without asking on any Windows, more so in other languages. Apps from Settings and the built-ins never ask.
 
-For typed and spoken commands there is no ownership check between starting the command and `actions::execute`, so a cancel in that time does not stop the launch.
+For typed and spoken commands, ownership (the generation counter) is checked right before `actions::execute`, with no lock held during the launch: a command cancelled before then runs nothing and is audited as `dropped`. Only a cancel after that check, once the launch is starting, cannot stop it. Likewise a sentence for the model is not sent if its command was cancelled before the request is built (for example while the installed-app list was read).
 
 ## Installed apps
 

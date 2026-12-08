@@ -28,7 +28,7 @@ use safety::Source;
 
 use crate::fallback::{needs_model, suggested_intent};
 use crate::known_folders::KnownFolders;
-use crate::pipeline::{audited_refusal, step, Assistant, RUN_AT_ONCE};
+use crate::pipeline::{audited_refusal, step, Assistant, CANCELLED_MESSAGE, RUN_AT_ONCE};
 use crate::state::StateInput;
 
 /// How long a question stays open.
@@ -42,8 +42,8 @@ const CHANGED_MESSAGE: &str = "That changed since I asked, so I didn't run it.";
 const HIDDEN_MESSAGE: &str = "I dropped a suggestion because the window was hidden.";
 /// A question about a typed or spoken command, dropped because the window was hidden.
 const HIDDEN_QUESTION_MESSAGE: &str = "I dropped the question because the window was hidden.";
-/// A typed or spoken command cancelled before its question was shown.
-const CANCELLED_MESSAGE: &str = "Cancelled, so nothing was opened.";
+/// A sentence whose command was cancelled before it was sent.
+const NOT_SENT_MESSAGE: &str = "Cancelled, so nothing was sent to Groq.";
 /// Added to what a suggestion run at once opened.
 const SUGGESTED_BY: &str = "(suggested by Groq)";
 const EXPIRED_MESSAGE: &str = "I stopped waiting, so nothing was opened.";
@@ -351,11 +351,18 @@ impl Assistant {
         if !cloud.still_on(mark) {
             return self.drop_after_off(text, intent, generation);
         }
-        let (request, epoch) = self.request_for(cloud, sentence);
-        let reply = cloud.provider.ask(&request);
         let audit = |outcome: &ActionResult, decision: &str| {
             self.record_audit_from(text, intent, outcome, Source::Cloud, Some(decision));
         };
+        // Cancelled before the request was built (while the app list was read, say):
+        // nothing is sent.
+        if !self.owns(generation) {
+            let dropped = failed(NOT_SENT_MESSAGE);
+            audit(&dropped, "dropped");
+            return dropped;
+        }
+        let (request, epoch) = self.request_for(cloud, sentence);
+        let reply = cloud.provider.ask(&request);
 
         // Cancelled while we waited: the reply is not shown, spoken, run or remembered. The
         // caller gets a result too, so it must not carry the reply either.

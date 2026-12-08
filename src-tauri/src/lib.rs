@@ -108,7 +108,8 @@ pub fn run() {
                 }),
             )
             .with_cloud(Box::new(Groq::new(secrets.clone())), KnownFolders::system())
-            .with_window_visible(Box::new(move || window::is_seen(&window_handle)));
+            .with_window_visible(Box::new(move || window::is_seen(&window_handle)))
+            .with_app_lister(Box::new(actions::installed_apps));
             match SystemTts::new() {
                 Ok(tts) => assistant = assistant.with_speaker(Box::new(tts)),
                 Err(err) => add_warning(
@@ -119,6 +120,7 @@ pub fn run() {
             assistant.set_speak_replies(snapshot.settings.speak_replies);
             assistant.set_cloud_enabled(snapshot.settings.cloud_enabled);
             let assistant = Arc::new(assistant);
+            load_apps_in_background(Arc::clone(&assistant));
 
             let show_handle = app.handle().clone();
             let seen_handle = app.handle().clone();
@@ -182,6 +184,18 @@ pub fn run() {
             }
         }
     });
+}
+
+/// Read the installed-app list ahead of the first command, off the UI thread (the listing
+/// sets up COM for its own thread). If no thread can be started, the list is still read when
+/// a command first names an app that is not known.
+fn load_apps_in_background(assistant: Arc<Assistant>) {
+    if let Err(err) = std::thread::Builder::new()
+        .name("milo-apps".into())
+        .spawn(move || assistant.refresh_apps())
+    {
+        eprintln!("milo: could not start reading the installed apps: {err}");
+    }
 }
 
 /// Push-to-talk events are handled one at a time, in order, off the UI thread: opening the

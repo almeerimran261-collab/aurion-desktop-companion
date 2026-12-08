@@ -9,21 +9,72 @@ Type a command such as `open github`, `open notepad` or `open folder D:\work`, a
 
 | You type | Milo does |
 |---|---|
-| `open notepad`, `launch calculator` | Starts an app from the allowlist |
+| `open notepad`, `launch calculator` | Starts a built-in app or one you added in Settings |
+| `open chrome`, `open paint` | Starts an [installed app](#installed-apps) |
 | `open github`, `go to youtube`, `open example.org` | Opens the site in your browser (http/https only) |
 | `open folder D:\work`, `open the D:\work folder` | Opens the folder in Explorer |
+| `open D drive`, `open the D drive`, `open drive D`, `open D:` (any letter; `go to` works too) | Opens the drive; a letter with no drive is reported as "does not exist" |
+| `open this pc`, `open my computer` | Opens This PC |
 | `open file D:\notes.txt` | Opens the file, but only documents, pictures, audio and video (e.g. `.txt`, `.pdf`, `.docx`, `.png`, `.mp3`). Anything else, including programs and scripts, is refused. |
 | `cancel`, `stop`, `never mind` | Returns the display to Idle (to stop a recording or recognition, use `Esc` or the Cancel button) |
 | `Ctrl+Alt+A` (anywhere) | Shows Milo with the command box focused; press again to hide. Change it in Settings. |
 | Hold `Ctrl+Alt+V`, speak, release | Voice command (see below). Change the key in Settings. |
-| `Esc` | Cancels a recording, recognition, running command or spoken reply, or drops an open question; hides the window when idle |
+| `Esc` | Cancels a recording, recognition, running command or spoken reply, or drops an open question; hides the window when idle. It cannot stop something that is [already opening](#what-runs-at-once-and-what-asks) |
+
+## What runs at once, and what asks
+
+Anything that passes the safety checks **opens at once**: apps, sites, web addresses, folders, drives, This PC and the allowed file types. This is the same for typed commands, spoken commands and [cloud model](#cloud-model-optional) suggestions.
+
+Milo asks **Yes** or **No** first only when an [installed app](#installed-apps) looks like one of these:
+
+- a command window, shell or interpreter (Command Prompt, PowerShell, Terminal, WSL and Linux, Git Bash, Python, Node and similar);
+- a system tool (for example Registry Editor, Task Manager, Task Scheduler, Services, Disk Management, Control Panel, management consoles, Run, Remote Desktop), or a shortcut to a script;
+- an installer or uninstaller.
+
+Apps you added in Settings, and the built-in ones, run at once whatever they are: you chose them.
+
+**Know the risks:**
+
+- A misheard, mistyped or wrongly guessed request opens immediately. With the cloud model on, that includes a web address, folder or file of an allowed type that the model chose.
+- The ask-first list is a block list and **cannot be complete**. It goes by the app's name and, when Windows gives it, the name of the program file. The name rules are English only, and Store apps give no program file, so on a Windows in another language some tools may open without asking.
+- A launch that is already starting **cannot be cancelled**. Once Milo has begun on a typed or spoken command that needs no question, `Esc` or **Cancel** does not stop it opening; it only stops the result being shown. A cloud suggestion is dropped if you cancel before Milo starts opening it.
+- Windows still shows its own permission prompt for anything that needs administrator rights. Milo cannot answer it.
+
+### The question
+
+It shows the app's name and, when known, the program it starts. **No** has the keyboard focus. The only way to run it is the **Yes** button; typing or saying "yes" does not answer, and the model cannot answer for you. A spoken command's question is also read aloud ("Open ...? Check the window."); the result of answering is shown, not spoken. The question is dropped, and nothing runs, if you:
+
+- click **No**, press `Esc` or click **Cancel**;
+- type another command, or press push-to-talk (typing just `yes`, `no`, `ok` or `okay` drops it too, says "I dropped the question, so nothing was opened. Ask again, then use the Yes or No buttons." and sends nothing);
+- hide, close or minimize the window, or quit;
+- turn cloud use off and save (only for a question about a cloud suggestion);
+- wait 60 seconds.
+
+If the window is hidden or minimized when the question is due, it is dropped without asking and the window says so the next time you open it. On **Yes** the request is checked again, and nothing runs if the result is no longer what was shown.
+
+## Installed apps
+
+`open <name>` (also `launch` and `start`) can start the apps in your Start menu's "All apps" list, without adding them in Settings.
+
+- Built-in apps and sites and the ones from Settings are tried first.
+- Then an installed app with exactly that name (ignoring case), or else the only one whose name contains every word you said: "chrome" finds "Google Chrome".
+- **Several matches:** Milo names them (at most five), says "Say the full name." and opens nothing. It does not guess and does not ask the cloud model.
+- Entries that are web links or documents are left out.
+- The list is read in the background when Milo starts, and again when you name an app it does not know, so a newly installed app works without a restart. If it cannot be read, Milo says so.
+- The list stays on your computer. Installed-app names are **not sent** to the cloud model. (A sentence you type or say is sent as written, if it [qualifies](#when-a-sentence-is-sent).)
+- Some entries pass options of their own to their program; Milo starts the entry as it is and adds nothing.
+
+Names Milo reads differently:
+
+- A name with a dot and no spaces, such as `paint.net`, is treated as a **web address**, so `open paint.net` opens the website, not the app.
+- `open file ...` and `open folder ...` are file and folder commands. For an app whose name starts with one of those words, use `launch`: `launch file explorer`.
 
 ## Voice
 
 1. One-time setup: run `tools\fetch-whisper.ps1` (see [tools/README.md](tools/README.md)). It downloads about 160 MB once and checks it. After that, voice works offline.
 2. Hold the push-to-talk key (default `Ctrl+Alt+V`), say a command such as "open notepad", and release. The window shows while you speak.
 3. A banner reads "Microphone is on. Release the key to send." It appears when you press the key and stays until the result is ready, so it is also visible while Milo works out what you said, after the microphone has already stopped. Recording stops when you release the key, or after 30 seconds.
-4. Milo runs your words through the same router and safety checks as typed text (and, if you turned it on, the [cloud model](#cloud-model-optional)), then speaks the result. Only voice commands are answered aloud; typed commands stay silent. Turn spoken replies off in **Settings**.
+4. Milo runs your words through the same router and safety checks as typed text (and, if you turned it on, the [cloud model](#cloud-model-optional)), opens what passes [at once](#what-runs-at-once-and-what-asks), then speaks the result. Only voice commands are answered aloud; typed commands stay silent. Turn spoken replies off in **Settings**.
 5. `Esc` or the **Cancel** button stops recording, recognition and speech. Typing or saying the word "cancel" only resets the display to Idle; it does not stop a recording or recognition that is already in progress.
 6. Hiding the window while recording (the close button, minimizing it, clicking the tray icon, or pressing the summon key when it hides the window) stops the microphone and throws the audio away.
 
@@ -33,7 +84,7 @@ Type a command such as `open github`, `open notepad` or `open folder D:\work`, a
 
 - The microphone is on only while you hold the push-to-talk key and the window is shown, for at most 30 seconds (a safety timer stops it at 31 seconds even if a key release is lost). Cancelling (Esc), closing or minimizing the window, or clicking the tray icon turns it off at once, and so does the summon key when it hides the window. It is never on in the background.
 - Audio is never kept. The recording goes to a temporary file that is deleted when recognition finishes, fails or is cancelled. Any leftover from a crash or forced quit is deleted the next time Milo starts, once it is more than 2 minutes old.
-- Speech recognition can occasionally mishear or invent short phrases on noise. Anything it hears still goes through the same safety checks and is recorded in the audit log.
+- Speech recognition can occasionally mishear or invent short phrases on noise. Anything it hears still goes through the same safety checks and is recorded in the audit log, but if misheard words name something that passes them, it opens without asking.
 - The audit log records only the recognised text, never audio.
 - Audio never leaves your computer. Recognition is done by whisper.cpp, a separate offline program.
 - Text leaves your computer only if you turn on the [cloud model](#cloud-model-optional) (off by default). With it off, Milo sends no audio and no text anywhere. With it on, some typed text and voice transcripts go to Groq, as listed under [What is sent](#what-is-sent). (Opening a website still opens it in your browser, as you would expect.)
@@ -49,13 +100,15 @@ Type a command such as `open github`, `open notepad` or `open folder D:\work`, a
 
 ### Adding your own apps and sites
 
-Open **Settings** in the panel. Under *Apps* click **Add app**, give it a name and the full path to its `.exe` (for example `C:\Tools\app.exe`), then **Save**. After that `open <name>` works immediately. Sites work the same way with a full `https://` address. Only the apps you enter here, plus the built-in ones, can ever be started. (Web addresses, folders and documents can also be opened by typing them in full, subject to the safety checks.) Settings are stored in `%APPDATA%\dev.milo.desktop\settings.json`.
+Open **Settings** in the panel. Under *Apps* click **Add app**, give it a name and the full path to its `.exe` (for example `C:\Tools\app.exe`), then **Save**. After that `open <name>` works immediately and runs without a question. Sites work the same way with a full `https://` address. You only need this for programs that are not in the [installed-app list](#installed-apps), or to give one your own name. Milo can start the built-in apps, the ones you enter here and installed apps; it never runs a program from a path you or the model type, and never passes it arguments of its own. (Web addresses, folders and documents can also be opened by typing them in full, subject to the safety checks.) Settings are stored in `%APPDATA%\dev.milo.desktop\settings.json`.
 
-Anything it doesn't understand, or that fails the safety checks, is reported as a clear error (with the cloud model on, some of these are [sent to it](#when-a-sentence-is-sent) first). Commands are recorded in `%APPDATA%\dev.milo.desktop\audit.jsonl`.
+A drive letter mapped to a network share may currently open like a local drive: network paths are refused when written as `\\server\share`, but not recognised behind a letter. This has not been tested with a real mapped drive.
+
+Anything it doesn't understand, or that fails the safety checks, is reported as a clear error (with the cloud model on, some of these are [sent to it](#when-a-sentence-is-sent) first). Commands are recorded in `%APPDATA%\dev.milo.desktop\audit.jsonl`, including what was opened. When a name matched several installed apps, only the number of matches is recorded, not their names.
 
 ## Cloud model (optional)
 
-With this on, a sentence the built-in commands can't handle is sent to [Groq](https://groq.com), which either answers it in words or suggests **one** thing to open. It is off by default, and the built-in commands work the same without it, with no internet and no key.
+With this on, a sentence the built-in commands can't handle is sent to [Groq](https://groq.com), which either answers it in words or suggests **one** thing to open, which then [opens at once](#suggestions) unless it is a system tool or installer. It is off by default, and the built-in commands work the same without it, with no internet and no key.
 
 ### Setup
 
@@ -71,40 +124,35 @@ With this on, a sentence the built-in commands can't handle is sent to [Groq](ht
 The built-in commands are tried first. A sentence is sent only if cloud use is on, a key is saved, and the sentence is one of these:
 
 - not a recognised command, such as `what is a linked list`;
-- `open <name>` or `go to <name>` with a name that is not one of your apps or sites, such as `open my downloads`;
+- `open <name>` with a name that is not one of your apps or sites and matches no installed app, such as `open my downloads`;
+- `go to <name>` with a name that is not one of your sites (installed apps are not looked up for `go to`);
 - `go to` followed by text with spaces that is not a site name, such as `go to my email`;
 - a folder or file command whose argument has no `\`, `/` or `:`, such as `open the downloads folder`.
 
-Other safety refusals are final and are not sent: for example a full path that does not exist, a blocked file type, or an address that is not http/https. `cancel`, `stop`, `never mind`, and short sentences of up to three words starting with those, are not sent either, nor is a lone `yes`, `no`, `ok` or `okay`. Typed and spoken commands behave the same.
+Other safety refusals are final and are not sent: for example a full path that does not exist, a blocked file type, or an address that is not http/https. Drive phrases, `open this pc` and a name matching several installed apps are answered on your computer and are not sent. `cancel`, `stop`, `never mind`, and short sentences of up to three words starting with those, are not sent either, nor is a lone `yes`, `no`, `ok` or `okay`. Typed and spoken commands behave the same.
 
 If cloud use is on but no key is saved, nothing is sent: the usual message is followed by "Cloud use is on, but no Groq API key is saved. Add it in Settings." If the key cannot be read, it is followed by "I couldn't read your API key. Save it again in Settings." Built-in commands never read the key.
 
 ### What is sent
 
 - The sentence, cut to 1,000 characters. **It is sent exactly as you typed or said it**, so anything private in it (a file name, a path, a password) goes too.
-- Up to the last 6 exchanges with the model since Milo started (or since the chat was last cleared): your sentence, the model's reply (its kind and text, rewritten by Milo with the text cut to 1,000 characters), and one word for what happened (shown, refused, confirmed, declined, dropped or failed).
-- The **names** of your allowed apps and sites, including the built-in ones. Never their paths or addresses.
+- Up to the last 6 exchanges with the model since Milo started (or since the chat was last cleared): your sentence, the model's reply (its kind and text, rewritten by Milo with the text cut to 1,000 characters), and one word for what happened (shown, opened, refused, confirmed, declined, dropped or failed).
+- The **names** of the apps and sites from Settings and the built-in ones. Never their paths or addresses, and never your installed-app names.
 - Fixed instructions and request settings (such as the model name), and your API key to sign the request in.
 
 Nothing else is added: no audio, file contents, screen, clipboard, user name, audit log or settings.
 
-### Suggestions and confirmation
+### Suggestions
 
-A suggestion can be to open one of your apps, a site name or http(s) address, a folder, or a file (the same file types as `open file`). It can name something inside Desktop, Documents, Downloads, Pictures, Music or Videos, which Milo turns into the real location on your computer. Milo does not search for files: a name that does not exist is reported as not found.
+A suggestion can be to open an app (one of yours, or an installed app, which Milo looks up on your computer), a site name or http(s) address, a folder, or a file (the same file types as `open file`). It can name something inside Desktop, Documents, Downloads, Pictures, Music or Videos, which Milo turns into the real location on your computer. Milo does not search for files: a name that does not exist is reported as not found.
 
-Each suggestion passes the same safety check as a typed command. If it passes, Milo shows exactly what would open (app name and program path, full path, or full address) and waits. **No** has the keyboard focus. The only way to run it is the **Yes** button; typing or saying "yes" does not answer, and the model cannot answer for you. The question is dropped, and nothing runs, if you:
+Each suggestion passes the same safety check as a typed command. If it passes, it **opens at once**, and the result says what was opened, followed by "(suggested by Groq)". The model can guess wrong, and you see what it chose only after it has opened. A system tool or installer is [asked about](#the-question) instead, exactly as when you type it. A suggestion containing hidden or direction-changing characters is refused.
 
-- click **No**, press `Esc` or click **Cancel**;
-- type another command, or press push-to-talk (typing just `yes`, `no`, `ok` or `okay` drops it too, says "I dropped the question, so nothing was opened. Ask again, then use the Yes or No buttons." and sends nothing);
-- hide, close or minimize the window, or quit;
-- turn cloud use off and save;
-- wait 60 seconds.
-
-If the window is hidden or minimized when a suggestion arrives, it is dropped without asking and the window says so the next time you open it. On **Yes** the suggestion is checked again, and nothing runs if the result is no longer what was shown.
+A suggestion is not opened if, by the time the reply arrives, you cancelled the request, turned cloud use off, or hid or minimized the window.
 
 ### Answers and spoken replies
 
-An answer is shown as plain text (no clickable links), labelled "From the cloud model (Groq)", and cut to 2,000 characters. It can be wrong. For voice commands, with **Speak replies aloud** on, the first 300 characters or so are read out; a suggestion is read as "Open ...? Check the window." The result of answering Yes or No is shown, not spoken.
+An answer is shown as plain text (no clickable links), labelled "From the cloud model (Groq)", and cut to 2,000 characters. It can be wrong. For voice commands, with **Speak replies aloud** on, the first 300 characters or so are read out. What a suggestion opened is read out too; one that needs a Yes is read as "Open ...? Check the window."
 
 `Esc` or **Cancel** while Milo is waiting for Groq returns to Idle at once and the reply is ignored. The request itself is not recalled: the sentence has already been sent. Hiding the window does **not** cancel a request: an answer that arrives later is still kept for you (and read aloud for a voice command), while a suggestion is dropped. A request gives up after 20 seconds and is not retried. If you were offline, the key was rejected or Groq's rate limit was reached, Milo says so. If a request is too large for Groq (usually a long conversation), it says "That was too much for Groq. Press Clear chat and try again."
 
@@ -114,8 +162,8 @@ An answer is shown as plain text (no clickable links), labelled "From the cloud 
 
 - Requests use the Windows system proxy (or the `HTTPS_PROXY` environment variable) and trust the Windows certificate store. A proxy or antivirus that inspects encrypted traffic can therefore see your API key and your questions. Proxy auto-configuration scripts (PAC) are not supported.
 - The API key is stored in Windows Credential Manager. Other programs running as you can read it there. On a work or school (domain) account with roaming credentials it may roam to other computers. Uninstalling Milo is not expected to remove it, so use **Delete key** first.
-- Turning cloud use on also sends the names of your apps and sites, so don't give them private names.
-- The audit log stays on your computer. Each entry has your sentence, what it was understood as, the outcome, a `source` (`rules` or `cloud`) and, for `cloud` entries, a `decision`: `answered`, `failed`, `refused`, `confirmed`, `declined` or `dropped`. Answer text is not logged, but your sentence is, and so is a suggested path or address. The entry is written when the reply (or error) comes back or the question is settled, so quitting before then can leave a sent sentence unlogged.
+- Turning cloud use on also sends the names of the apps and sites you add in Settings, so don't give them private names.
+- The audit log stays on your computer. Each entry has your sentence, what it was understood as, the outcome (which says what was opened), a `source` (`rules` or `cloud`) and a `decision`: `auto` (opened, or tried, without a question), `confirmed`, `declined`, `dropped`, `refused`, or for `cloud` also `answered` or `failed`; it is empty for other `rules` entries. Answer text is not logged, but your sentence is, and so is a suggested path or address. A name matching several installed apps is recorded only as a count. The entry is written when the reply (or error) comes back, the action has run or the question is settled, so quitting before then can leave a sent sentence unlogged.
 
 ### Manual checks (cloud)
 
@@ -126,18 +174,19 @@ A person runs these with their own key. Replies come from a model, so wording an
 | Save a key, then look in Credential Manager > Windows Credentials | Settings says "A key is saved."; the entry `groq-api-key.dev.milo.desktop` is listed | |
 | With cloud on and saved, delete the key and look again, then type `what is a linked list` | "No key saved." and "Cloud use is on but no key is saved, so nothing is sent."; the entry is gone; the usual "I didn't understand that" message followed by "Cloud use is on, but no Groq API key is saved. Add it in Settings." | |
 | Tick or untick the cloud switch without saving | "Click Save to apply." until you click **Save** | |
-| While a question is open, type `yes` | The question is gone, "I dropped the question, so nothing was opened. Ask again, then use the Yes or No buttons.", nothing opens | |
+| While a question is open (`open powershell` gives one, see [easier commands](#manual-checks-easier-commands)), type `yes` | The question is gone, "I dropped the question, so nothing was opened. Ask again, then use the Yes or No buttons.", nothing opens | |
 | Cloud off (key saved): type `what is a linked list` | The usual "I didn't understand that" message | |
-| `can you pull up my downloads` | Asks to open the Downloads folder; **Yes** opens it | |
-| `open my downloads` | Asks to open the Downloads folder | |
-| `open report.pdf in my documents` (with and without that file) | Asks to open the file; without it, says it does not exist | |
+| `can you pull up my downloads` | The Downloads folder opens without a question; the result ends "(suggested by Groq)" | |
+| `open my downloads` | The same, unless an installed app matches the words | |
+| `open report.pdf in my documents` (with and without that file) | The file opens at once; without it, says it does not exist | |
 | `what is a linked list` | A labelled answer; nothing opens | |
-| `go to my email` | A question or an answer; nothing opens without **Yes** | |
-| Say "show me the pictures folder" | Asks to open Pictures and says to check the window | |
+| `go to my email` | A web page opens at once, or an answer; note which address was chosen | |
+| Say "show me the pictures folder" | Pictures opens at once and the result is read out | |
+| `can you open a command window for me` | A question, not an open window (or an answer) | |
 | Unplug the network, then `what is a linked list` | "I couldn't reach Groq. Check your internet connection." | |
 | Save a wrong key, then ask a question | "Groq rejected the API key. Check it in Settings." | |
 | Press `Esc` while a request is in progress | Idle at once; the late reply is not shown or spoken | |
-| Hide the window during a request (once for a question, once for something to open) | The answer is there when shown again; a suggestion is dropped with a message | |
+| Hide the window during a request (once for a question to the model, once for something to open) | The answer is there when shown again; a suggestion is dropped with a message and nothing opens | |
 | While a question is open: close the window; then minimize it; then press `Win+D` | Each time the question is gone and nothing opened | |
 | Leave a question open for 60 seconds | It goes away with "I stopped waiting, so nothing was opened." | |
 | Hold `Enter` while a question appears (submit with `Enter` and keep holding) | It is never answered **Yes** | |
@@ -148,6 +197,21 @@ A person runs these with their own key. Replies come from a model, so wording an
 | `cargo run -p llm --example ask -- "what is a linked list"` (makes one real request with the saved key) | Prints the reply kind and text | |
 | Look at your Groq account page | Note what the free limits actually are | |
 | Look at `audit.jsonl` after the checks above | `source` and `decision` match what you did; no answer text and no key | |
+
+## Manual checks (easier commands)
+
+A person runs these. Which apps are installed differs per PC: record what you used and what happened. Not yet run.
+
+| Check | Expected | Result |
+|---|---|---|
+| `open D drive` (use a letter you have) | The drive opens at once | |
+| `open this pc` | This PC opens | |
+| `open <a desktop app you have>`, for example `open chrome` | It starts without a question | |
+| `open <a Store app you have>`, for example `open paint` | It starts without a question | |
+| `open <a word shared by two or more installed apps>` | Milo names them (at most five) and opens nothing; `audit.jsonl` has only the count | |
+| `open powershell` | **Must ask** before opening. If Milo lists several matches instead, say one in full, such as `open windows powershell`: it must ask | |
+| One spoken command, for example "open this pc" | It runs at once and the result is read out | |
+| `open banana` (cloud off) | "I don't know an app called "banana"."; nothing opens | |
 
 ## Coming from AURION
 
@@ -241,9 +305,9 @@ Record each result next to the box. Not yet run.
 ```
 crates/contracts   shared types (Rust is the source of truth; TypeScript is generated)
 crates/router      text -> Intent (deterministic)
-crates/safety      Intent -> Action validation, allowlists, audit log
+crates/safety      Intent -> Action validation, allowlists, what needs a Yes, audit log
 crates/settings    load, validate and save user settings; merge into the allowlist
-crates/actions     executes Actions through an OS adapter
+crates/actions     executes Actions through an OS adapter; reads the installed-app list
 crates/voice       recording, offline speech recognition (whisper.cpp) and text to speech
 crates/llm         cloud model interface, Groq adapter and API key storage
 crates/core        state machine and the command pipeline

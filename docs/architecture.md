@@ -1,6 +1,6 @@
 # Milo Architecture
 
-See the full design: [specs/2026-12-02-milo-design.md](superpowers/specs/2026-12-02-milo-design.md), and for the cloud model [specs/2026-12-07-m4-cloud-llm-design.md](superpowers/specs/2026-12-07-m4-cloud-llm-design.md).
+See the full design: [specs/2026-12-02-milo-design.md](superpowers/specs/2026-12-02-milo-design.md), for the cloud model [specs/2026-12-07-m4-cloud-llm-design.md](superpowers/specs/2026-12-07-m4-cloud-llm-design.md), and [specs/2026-12-08-easier-commands-design.md](superpowers/specs/2026-12-08-easier-commands-design.md), which replaces the cloud design's rule that every suggestion waits for a Yes.
 
 ## Shared types (`crates/contracts`)
 
@@ -9,8 +9,9 @@ Rust is the source of truth. `cargo test -p contracts` regenerates the TypeScrip
 | Type | Meaning |
 |---|---|
 | `AssistantState` | `Idle`, `Listening`, `Processing`, `Speaking`, `Confirming`, `Error`: what the assistant is doing now |
-| `Intent` | A parsed, still-untrusted request from the router (`OpenApp`, `OpenFolder`, `OpenFile`, `OpenSite`, `Cancel`, `Unknown`) |
-| `Action` | A validated operation safe to execute (`LaunchApp`, `OpenPath`, `OpenUrl`); only the safety layer creates one |
+| `Intent` | A parsed, still-untrusted request from the router (`OpenApp`, `OpenFolder`, `OpenFile`, `OpenSite`, `OpenThisPc`, `Cancel`, `Unknown`); a drive is an `OpenFolder` of its root |
+| `Action` | A validated operation (`LaunchApp`, `LaunchInstalled`, `OpenPath`, `OpenUrl`, `OpenThisPc`); only the safety layer creates one |
+| `InstalledApp` | One entry of Windows' installed-app list: name, id, the program it starts if known, and whether it passes arguments. Rust only; the UI never receives the list |
 | `ActionResult` | The honest outcome: `Ok { message }`, `Failed { reason }`, `Answer { text }` (words from the cloud model; nothing was opened) or `NeedsConfirmation` (nothing has run yet) |
 | `AssistantEvent` | Events sent to the UI: `StateChanged`, `CommandReceived`, `Finished`, `ConfirmRequested` |
 | `Confirmation` | The open question: an `id`, the `question` and the `detail` (exactly what would run) |
@@ -22,9 +23,9 @@ Rust is the source of truth. `cargo test -p contracts` regenerates the TypeScrip
 |---|---|
 | `contracts` | Shared types (above) |
 | `router` | Text to `Intent`, deterministic |
-| `safety` | `Intent` to `Action` validation, allowlists, audit log |
+| `safety` | `Intent` to `Action` validation, allowlists, installed-app matching, `needs_confirmation`, audit log |
 | `settings` | Load, validate and save user settings |
-| `actions` | Runs an `Action` through an OS adapter |
+| `actions` | Runs an `Action` through an OS adapter; `installed_apps` reads the installed-app list |
 | `core` | State machine and the command pipeline (typed and voice), including the cloud fallback and confirmation |
 | `llm` | The cloud model: the `LlmProvider` trait, the request and strict reply parsing, the `Groq` adapter and the API key store (`SecretStore`, Windows Credential Manager), with fakes for tests. It does not depend on `actions`, so it cannot run anything. |
 | `voice` | Speech in and out: `Recorder` (microphone to samples), `SttEngine` (the `whisper-cli` sidecar), `TtsEngine` (text to speech), `CancelToken`. Each is a trait with a fake for tests. |
@@ -33,6 +34,19 @@ Rust is the source of truth. `cargo test -p contracts` regenerates the TypeScrip
 
 `text → router::parse → Intent → safety::validate → Action → actions::execute → ActionResult`, with every step reported through `AssistantEvent`s and recorded in the audit log.
 
+A validated action runs at once. The one exception: when `safety::needs_confirmation` is true, the pipeline goes to `Confirming` and asks first, whether the request was typed, spoken or suggested by the model. Only `LaunchInstalled` can need it: command windows, shells and interpreters, system tools, installers and uninstallers. It is a block list over the entry's name (English words) and the file name of its target, so it cannot be complete. Apps from Settings and the built-ins never ask.
+
+For typed and spoken commands there is no ownership check between starting the command and `actions::execute`, so a cancel in that time does not stop the launch.
+
+## Installed apps
+
+- `actions::installed_apps` reads the Start menu's "All apps" folder through the Windows shell, setting up COM on the calling thread; web links and documents are left out. `LaunchInstalled` opens `shell:AppsFolder\<id>` with no parameters.
+- `core` is given it with `Assistant::with_app_lister` and keeps the list in memory beside the Settings config. `src-tauri` calls `refresh_apps` on its own thread at start-up (never the UI thread); a typed or spoken app name found nowhere reads it once more before anything else, the cloud included. No lock is held while it is read; a failed reading keeps the older list.
+- `safety::validate` tries Settings and built-in apps, then sites, then installed apps: the exact name ignoring case, else the only name containing every word asked for. Several names give `SafetyError::AmbiguousApp` (at most five are shown) and nothing runs. The request is only ever compared with names; the action is built from the list entry.
+- Installed-app names are never sent to the model. The audit log records what was opened and, for an ambiguous name, only the number of matches.
+- The router sends a name with a dot and no spaces (such as `paint.net`) to the site check, so it is never matched to an app.
+- The network-path refusal looks at the path as written. A drive letter mapped to a network share is not recognised as one and may open like a local drive (not tested).
+
 ## Cloud fallback
 
 Used only when cloud use is on (`UserSettings::cloud_enabled`, off by default). With it off the flow above is unchanged. With it on but no usable key, a sentence that would be sent is not: the command fails with the local message followed by why.
@@ -40,7 +54,7 @@ Used only when cloud use is on (`UserSettings::cloud_enabled`, off by default). 
 ```
 text -> router::parse -> Intent
   -> core::fallback::needs_model: Unknown (unless empty, meant as cancel, or a lone
-     yes/no/ok/okay), an unknown app name, an unknown site name or a site target with spaces
+     yes/no/ok/okay), an app name found nowhere (not an ambiguous one), an unknown site name or a site target with spaces
      that fails validation, or a folder/file argument with no \ / : . Anything else, other
      refusals included, stays local.
   -> LlmProvider::key_status (the key is read only here): Missing or Unreadable -> Failed
@@ -48,17 +62,21 @@ text -> router::parse -> Intent
      "<local message> I couldn't read your API key. Save it again in Settings."), nothing sent
   -> cloud use checked again right before sending: turned off meanwhile -> dropped, nothing sent
   -> state Processing; LlmProvider::ask with the sentence (max 1000 chars), up to 6 earlier
-     exchanges, and the app and site names. No lock is held during the call.
+     exchanges, and the Settings and built-in app and site names. No lock is held during the call.
   -> reply dropped if the command was cancelled, or cloud use was turned off meanwhile
   -> error: Failed (preceded by the local refusal, if there was one)
   -> answer: ActionResult::Answer (spoken for voice commands)
   -> open_app / open_site / open_folder / open_file:
        core::fallback::suggested_intent  refuses hidden and control characters; core::known_folders
                                          expands Desktop, Documents, Downloads, Pictures, Music, Videos
-       -> safety::validate               refused: shown, nothing asked
+       -> safety::validate               refused: shown, nothing runs
        -> window not seen: dropped
-       -> state Confirming, ConfirmRequested { id, question, detail }
-  -> Yes (answer_confirmation id): validate again; run only if the Action equals the one shown
+       -> needs_confirmation false: check again that the command still owns the state and
+          cloud use is still on, then actions::execute at once; the result ends
+          "(suggested by Groq)"
+       -> needs_confirmation true: state Confirming, ConfirmRequested { id, question, detail }
+          -> Yes (answer_confirmation id): validate again; run only if the Action equals the
+             one shown
 ```
 
 - **The model's reply is untrusted.** It must be exactly `{kind, value}` (strict structured output, parsed again locally). The most it can become is an `Intent`; `safety` stays the only maker of `Action`s, and there is no "run a command" action.
@@ -74,10 +92,11 @@ text -> router::parse -> Intent
 
 | From | Event | To |
 |---|---|---|
-| `Processing` | a suggestion passed the safety check | `Confirming` |
+| `Processing` | a validated action (typed, spoken or suggested) needs a Yes | `Confirming` |
 | `Confirming` | Yes (in time) | `Processing`, then `Idle` or `Error` |
 | `Confirming` | No | `Idle` |
-| `Confirming` | cancel, hide or minimize, 60 s timeout, cloud use turned off | `Idle` |
+| `Confirming` | cancel, hide or minimize, 60 s timeout | `Idle` |
+| `Confirming` | cloud use turned off, if the question is about a suggestion | `Idle` |
 | `Confirming` | a new typed command | `Idle`, then the new command runs |
 | `Confirming` | a typed lone "yes", "no", "ok" or "okay" | `Idle`, then `Processing` and `Error` with "I dropped the question, so nothing was opened. Ask again, then use the Yes or No buttons."; nothing is sent or run |
 | `Confirming` | push-to-talk | `Idle`, then `Listening` |
@@ -89,9 +108,10 @@ An answer for any other id does nothing ("That question is no longer open."), so
 One JSON line per entry in `audit.jsonl`: `timestamp`, `input` (the sentence, max 1000 chars), `intent`, `outcome`, `source` and `decision`.
 
 - `source` is `rules` or `cloud`. `cloud` means the sentence was handed to the model.
-- `decision` is `null` for `rules`; for `cloud` it is `answered`, `failed`, `refused`, `confirmed`, `declined` or `dropped`. `confirmed` means Yes was given and the action was attempted; `outcome` says whether it worked.
+- `decision` is `auto` (run without a question; `outcome` says whether it worked), `confirmed`, `declined`, `dropped` or `refused`; `cloud` entries can also be `answered` or `failed`. It is `null` for other `rules` entries (cancel, not understood, refused by the safety check, busy). `confirmed` means Yes was given and the action was attempted.
 - Answer text is never logged (the outcome is "Answered."). For a suggestion, `intent` is the suggested one, including its path or address.
-- The entry is written when the reply or error arrives, or when the question is settled, so quitting before then can leave no entry.
+- `outcome` says what was opened, installed apps by name. For an ambiguous name it is only "Several apps matched (n); nothing opened."
+- The entry is written when the reply or error arrives, the action has run or the question is settled, so quitting before then can leave no entry.
 
 ## Voice flow
 
@@ -112,7 +132,8 @@ key released
   -> transcript cleaned (edge punctuation trimmed; silence-like junk such as "thank you" is
      treated as heard nothing)
   -> transcript
-  -> state Processing: router::parse -> safety::validate -> actions::execute
+  -> state Processing: router::parse -> safety::validate -> actions::execute at once, or
+     Confirming if needs_confirmation
   -> audit log (the transcript text only; a listen that failed before any text, such as
      no microphone or nothing heard, is logged with empty text)
   -> reply; if spoken replies are on: state Speaking -> TtsEngine speaks

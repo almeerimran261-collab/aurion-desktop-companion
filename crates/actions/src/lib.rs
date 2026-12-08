@@ -25,6 +25,12 @@ pub fn execute(action: &Action, os: &dyn OsAdapter) -> ActionResult {
             format!("Opened {}", path.display()),
         ),
         Action::OpenUrl { url } => (os.open_url(url), url.clone(), format!("Opened {url}")),
+        // Placeholder until the adapter can open it.
+        Action::OpenThisPc => (
+            Err(io::Error::other("not supported yet")),
+            "This PC".to_string(),
+            String::new(),
+        ),
     };
 
     match outcome {

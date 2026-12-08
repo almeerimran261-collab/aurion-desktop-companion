@@ -46,6 +46,8 @@ pub fn validate(intent: &Intent, cfg: &SafetyConfig) -> Result<Action, SafetyErr
         Intent::OpenSite { target } => resolve_site(target, cfg),
         Intent::OpenFolder { path } => resolve_folder(path),
         Intent::OpenFile { path } => resolve_file(path),
+        // A fixed view: nothing from the request goes into it.
+        Intent::OpenThisPc => Ok(Action::OpenThisPc),
         Intent::Cancel | Intent::Unknown { .. } => Err(SafetyError::Unsupported),
     }
 }

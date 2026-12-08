@@ -94,6 +94,38 @@ fn paths_keep_their_exact_spacing() {
 }
 
 #[test]
+fn drive_phrases_open_the_drive_root() {
+    let d = Intent::OpenFolder {
+        path: r"D:\".into(),
+    };
+    for text in [
+        "open D drive",
+        "open the d drive",
+        "open drive D",
+        "open d:",
+        "go to D drive",
+        "Open D-drive.",
+        "open the D drive folder",
+    ] {
+        assert_eq!(parse(text), d, "{text}");
+    }
+}
+
+#[test]
+fn this_pc_phrases() {
+    for text in ["open this pc", "open This PC.", "open my computer"] {
+        assert_eq!(parse(text), Intent::OpenThisPc, "{text}");
+    }
+}
+
+#[test]
+fn other_words_are_not_drives() {
+    for text in ["open google drive", "open onedrive", "open ab drive"] {
+        assert!(!matches!(parse(text), Intent::OpenFolder { .. }), "{text}");
+    }
+}
+
+#[test]
 fn messy_text_never_panics() {
     for input in [
         "İ open",

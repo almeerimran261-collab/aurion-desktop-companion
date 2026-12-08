@@ -29,6 +29,11 @@ fn parse_trimmed(s: &str) -> Option<Intent> {
         return Some(Intent::Cancel);
     }
 
+    // Before the generic verbs, which would take these as an app or a folder name.
+    if let Some(place) = parse_place(&collapsed) {
+        return Some(place);
+    }
+
     if let Some(rest) =
         strip_words(s, &["open", "folder"]).or_else(|| strip_words(s, &["open", "directory"]))
     {
@@ -58,6 +63,34 @@ fn parse_trimmed(s: &str) -> Option<Intent> {
         }
     }
     None
+}
+
+/// "This PC" or a drive, such as "open the D drive". Trailing `.`, `!` and `?` are ignored,
+/// since speech recognition adds them. `collapsed` has single spaces between words.
+fn parse_place(collapsed: &str) -> Option<Intent> {
+    let lower = collapsed.to_ascii_lowercase();
+    let said = lower.trim_end_matches(['.', '!', '?']).trim_end();
+    if matches!(said, "open this pc" | "open my computer") {
+        return Some(Intent::OpenThisPc);
+    }
+
+    let rest = strip_words(said, &["open"]).or_else(|| strip_words(said, &["go", "to"]))?;
+    let rest = strip_words(rest, &["the"]).unwrap_or(rest);
+    let rest = strip_last_word(rest, "folder").unwrap_or(rest);
+    let words: Vec<&str> = rest.split(' ').collect();
+    let letter = match words.as_slice() {
+        [letter, "drive"] | ["drive", letter] => letter,
+        [one] => one
+            .strip_suffix("-drive")
+            .or_else(|| one.strip_suffix(':'))?,
+        _ => return None,
+    };
+    match letter.as_bytes() {
+        [byte] if byte.is_ascii_alphabetic() => Some(Intent::OpenFolder {
+            path: format!("{}:\\", char::from(byte.to_ascii_uppercase())),
+        }),
+        _ => None,
+    }
 }
 
 /// A bare host such as `github.com`: has a dot, no spaces, no path separators before the

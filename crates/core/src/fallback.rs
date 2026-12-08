@@ -37,7 +37,10 @@ pub fn needs_model(intent: &Intent, cfg: &SafetyConfig) -> Option<String> {
         {
             refusal()
         }
-        Intent::OpenFolder { .. } | Intent::OpenFile { .. } | Intent::Cancel => None,
+        Intent::OpenFolder { .. }
+        | Intent::OpenFile { .. }
+        | Intent::OpenThisPc
+        | Intent::Cancel => None,
     };
     reason.map(|err| err.to_string())
 }
@@ -199,6 +202,10 @@ mod tests {
             "open folder //server/share",
             "open folder C:",
             r"open file C:\x\setup.exe",
+            "open this pc",
+            "open my computer",
+            // Whether or not there is a Q drive, the answer is local.
+            "open q drive",
         ];
         for sentence in cases {
             assert_eq!(asked(sentence), None, "{sentence}");

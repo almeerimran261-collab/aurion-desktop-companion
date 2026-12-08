@@ -622,6 +622,12 @@ impl Shown {
                 detail: url.clone(),
                 name: host(url).to_string(),
             },
+            // Placeholder: no model reply becomes this action, and running it fails.
+            Action::OpenThisPc => Self {
+                question: "Open This PC?",
+                detail: "not supported yet".into(),
+                name: "This PC".into(),
+            },
         }
     }
 }

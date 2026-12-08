@@ -31,6 +31,7 @@ pub enum Intent {
     OpenFolder { path: String },
     OpenFile { path: String },
     OpenSite { target: String },
+    OpenThisPc,
     Cancel,
     Unknown { raw: String },
 }
@@ -51,6 +52,7 @@ pub enum Action {
     OpenUrl {
         url: String,
     },
+    OpenThisPc,
 }
 
 /// A question the user must answer before a proposed action runs.

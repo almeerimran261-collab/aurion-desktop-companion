@@ -13,7 +13,7 @@ Type a command such as `open github`, `open notepad` or `open folder D:\work`, a
 | `open chrome`, `open paint` | Starts an [installed app](#installed-apps) |
 | `open github`, `go to youtube`, `open example.org` | Opens the site in your browser (http/https only) |
 | `open folder D:\work`, `open the D:\work folder` | Opens the folder in Explorer |
-| `open D drive`, `open the D drive`, `open drive D`, `open D:` (any letter; `go to` works too) | Opens the drive; a letter with no drive is reported as "does not exist" |
+| `open D drive`, `open the D drive`, `open drive D`, `open D:`, `open D:\`, `open the D: drive` (any letter; `go to` works too) | Opens the drive; a letter with no drive is reported as "does not exist". A bare letter (`open D`) is an app name, not a drive. |
 | `open this pc`, `open my computer` | Opens This PC |
 | `open file D:\notes.txt` | Opens the file, but only documents, pictures, audio and video (e.g. `.txt`, `.pdf`, `.docx`, `.png`, `.mp3`). Anything else, including programs and scripts, is refused. |
 | `cancel`, `stop`, `never mind` | Returns the display to Idle (to stop a recording or recognition, use `Esc` or the Cancel button) |
@@ -68,7 +68,7 @@ If the window is hidden or minimized when the question is due, it is dropped wit
 Names Milo reads differently:
 
 - A typed or spoken name with a dot and no spaces, such as `paint.net`, is treated as a **web address**, so `open paint.net` opens the website, not the app. (An app suggested by the cloud model is still looked up by name.)
-- `open file ...` and `open folder ...` are file and folder commands. For an app whose name starts with one of those words, use `launch`: `launch file explorer`.
+- `open file ...` and `open folder ...` are file and folder commands. `open file explorer` and `open explorer` are the exception: they open the installed app File Explorer. For any other app whose name starts with one of those words, use `launch` or `start` instead of `open`.
 
 ## Voice
 

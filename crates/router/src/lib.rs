@@ -65,24 +65,34 @@ fn parse_trimmed(s: &str) -> Option<Intent> {
     None
 }
 
-/// "This PC" or a drive, such as "open the D drive". Trailing `.`, `!` and `?` are ignored,
-/// since speech recognition adds them. `collapsed` has single spaces between words.
+/// "This PC", File Explorer or a drive, such as "open the D drive". Trailing `.`, `!` and
+/// `?` are ignored, since speech recognition adds them. `collapsed` has single spaces
+/// between words.
 fn parse_place(collapsed: &str) -> Option<Intent> {
     let lower = collapsed.to_ascii_lowercase();
     let said = lower.trim_end_matches(['.', '!', '?']).trim_end();
     if matches!(said, "open this pc" | "open my computer") {
         return Some(Intent::OpenThisPc);
     }
+    // The installed app, not `open file <path>` of a file called "explorer".
+    if matches!(said, "open file explorer" | "open explorer") {
+        return Some(Intent::OpenApp {
+            name: "file explorer".into(),
+        });
+    }
 
     let rest = strip_words(said, &["open"]).or_else(|| strip_words(said, &["go", "to"]))?;
     let rest = strip_words(rest, &["the"]).unwrap_or(rest);
     let rest = strip_last_word(rest, "folder").unwrap_or(rest);
+    let rest = rest.trim_matches(['"', '\'']);
     let words: Vec<&str> = rest.split(' ').collect();
     let letter = match words.as_slice() {
-        [letter, "drive"] | ["drive", letter] => letter,
+        // "D", or "D:" as in "the D: drive".
+        [letter, "drive"] | ["drive", letter] => letter.strip_suffix(':').unwrap_or(letter),
+        // "D-drive", "D:" or "D:\"; never a bare "D", which is an app name.
         [one] => one
             .strip_suffix("-drive")
-            .or_else(|| one.strip_suffix(':'))?,
+            .or_else(|| one.strip_suffix('\\').unwrap_or(one).strip_suffix(':'))?,
         _ => return None,
     };
     match letter.as_bytes() {

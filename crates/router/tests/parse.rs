@@ -106,9 +106,38 @@ fn drive_phrases_open_the_drive_root() {
         "go to D drive",
         "Open D-drive.",
         "open the D drive folder",
+        "open D:\\",
+        "open the D: drive",
+        "open \"D:\"",
+        "open 'D:\\'",
+        "open D:\\.",
     ] {
         assert_eq!(parse(text), d, "{text}");
     }
+}
+
+#[test]
+fn a_bare_letter_is_not_a_drive() {
+    assert_eq!(parse("open D"), app("d"));
+    assert_eq!(parse("open D:\\work"), app("d:\\work"));
+}
+
+#[test]
+fn explorer_phrases_open_the_file_explorer_app() {
+    for text in [
+        "open file explorer",
+        "Open File Explorer.",
+        "open   explorer",
+        "open explorer!",
+        "open file explorer?",
+    ] {
+        assert_eq!(parse(text), app("file explorer"), "{text}");
+    }
+    assert_eq!(parse("open file D:\\explorer"), file("D:\\explorer"));
+    assert_eq!(
+        parse("open file C:\\docs\\notes.txt"),
+        file("C:\\docs\\notes.txt")
+    );
 }
 
 #[test]

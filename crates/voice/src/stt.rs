@@ -187,7 +187,19 @@ pub fn clean_transcript(raw: &str) -> Option<String> {
         return None;
     }
     let capped: String = trimmed.chars().take(MAX_TRANSCRIPT_CHARS).collect();
-    Some(capped.trim_end_matches(is_edge_noise).to_string())
+    let mut cleaned = capped.trim_end_matches(is_edge_noise).to_string();
+    // "Open D:" names a drive: keep a colon right after a lone letter at the very end.
+    let after = &collapsed.trim_start_matches(is_edge_noise)[trimmed.len()..];
+    if cleaned == trimmed && after.starts_with(':') && ends_with_lone_letter(trimmed) {
+        cleaned.push(':');
+    }
+    Some(cleaned)
+}
+
+/// The last word is a single ASCII letter, such as the "D" of "open D".
+fn ends_with_lone_letter(text: &str) -> bool {
+    let last = text.rsplit(' ').next().unwrap_or(text);
+    last.len() == 1 && last.bytes().all(|b| b.is_ascii_alphabetic())
 }
 
 /// Whole transcripts the recognizer tends to invent on silence or noise.
@@ -285,6 +297,21 @@ mod tests {
             clean_transcript("go to youtube.com/watch?v=x."),
             Some("go to youtube.com/watch?v=x".into())
         );
+    }
+
+    #[test]
+    fn clean_transcript_keeps_the_colon_of_a_spoken_drive() {
+        assert_eq!(clean_transcript(" Open D:"), Some("Open D:".into()));
+        assert_eq!(clean_transcript(" open d:."), Some("open d:".into()));
+        assert_eq!(clean_transcript("Go to E:!"), Some("Go to E:".into()));
+        // Only after a lone letter at the very end.
+        assert_eq!(
+            clean_transcript("open notepad:"),
+            Some("open notepad".into())
+        );
+        assert_eq!(clean_transcript("open D."), Some("open D".into()));
+        assert_eq!(clean_transcript("open D"), Some("open D".into()));
+        assert_eq!(clean_transcript(":open D:"), Some("open D:".into()));
     }
 
     #[test]

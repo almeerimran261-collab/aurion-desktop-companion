@@ -1,6 +1,7 @@
 //! Executes validated [`Action`]s through an [`OsAdapter`] and reports the honest result.
 
 mod adapter;
+mod installed;
 mod windows;
 
 use std::io;
@@ -8,6 +9,7 @@ use std::io;
 use contracts::{Action, ActionResult};
 
 pub use adapter::OsAdapter;
+pub use installed::installed_apps;
 pub use windows::WindowsAdapter;
 
 /// Run `action`. Any OS error becomes `ActionResult::Failed`; success is only reported
@@ -25,17 +27,15 @@ pub fn execute(action: &Action, os: &dyn OsAdapter) -> ActionResult {
             format!("Opened {}", path.display()),
         ),
         Action::OpenUrl { url } => (os.open_url(url), url.clone(), format!("Opened {url}")),
-        // Placeholder until the adapter can open it.
         Action::OpenThisPc => (
-            Err(io::Error::other("not supported yet")),
+            os.open_this_pc(),
             "This PC".to_string(),
-            String::new(),
+            "Opened This PC".to_string(),
         ),
-        // Placeholder until the adapter can start it.
-        Action::LaunchInstalled { name, .. } => (
-            Err(io::Error::other("not supported yet")),
+        Action::LaunchInstalled { id, name, .. } => (
+            os.launch_installed(id),
             name.clone(),
-            String::new(),
+            format!("Launched {name}"),
         ),
     };
 

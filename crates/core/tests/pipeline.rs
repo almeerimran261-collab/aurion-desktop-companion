@@ -34,6 +34,12 @@ impl OsAdapter for MockOs {
     fn open_url(&self, url: &str) -> io::Result<()> {
         self.record(format!("open_url {url}"))
     }
+    fn launch_installed(&self, id: &str) -> io::Result<()> {
+        self.record(format!("launch_installed {id}"))
+    }
+    fn open_this_pc(&self) -> io::Result<()> {
+        self.record("open_this_pc".to_string())
+    }
 }
 
 type Events = Arc<Mutex<Vec<AssistantEvent>>>;
@@ -218,6 +224,12 @@ impl OsAdapter for ReentrantOs {
     fn open_url(&self, _url: &str) -> io::Result<()> {
         Ok(())
     }
+    fn launch_installed(&self, _id: &str) -> io::Result<()> {
+        Ok(())
+    }
+    fn open_this_pc(&self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 #[test]
@@ -306,6 +318,12 @@ impl OsAdapter for GatedOs {
         Ok(())
     }
     fn open_url(&self, _url: &str) -> io::Result<()> {
+        Err(io::Error::from(io::ErrorKind::NotFound))
+    }
+    fn launch_installed(&self, _id: &str) -> io::Result<()> {
+        Err(io::Error::from(io::ErrorKind::NotFound))
+    }
+    fn open_this_pc(&self) -> io::Result<()> {
         Err(io::Error::from(io::ErrorKind::NotFound))
     }
 }

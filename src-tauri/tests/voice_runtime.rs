@@ -72,6 +72,12 @@ impl OsAdapter for SharedOs {
     fn open_url(&self, url: &str) -> io::Result<()> {
         self.0.record(format!("open_url {url}"))
     }
+    fn launch_installed(&self, id: &str) -> io::Result<()> {
+        self.0.record(format!("launch_installed {id}"))
+    }
+    fn open_this_pc(&self) -> io::Result<()> {
+        self.0.record("open_this_pc".to_string())
+    }
 }
 
 // ---------- recognizer ----------

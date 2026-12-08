@@ -10,6 +10,8 @@ enum Call {
     Launch(PathBuf),
     OpenPath(PathBuf),
     OpenUrl(String),
+    LaunchInstalled(String),
+    OpenThisPc,
 }
 
 #[derive(Default)]
@@ -44,6 +46,12 @@ impl OsAdapter for MockOs {
     }
     fn open_url(&self, url: &str) -> io::Result<()> {
         self.record(Call::OpenUrl(url.to_string()))
+    }
+    fn launch_installed(&self, id: &str) -> io::Result<()> {
+        self.record(Call::LaunchInstalled(id.to_string()))
+    }
+    fn open_this_pc(&self) -> io::Result<()> {
+        self.record(Call::OpenThisPc)
     }
 }
 
@@ -133,8 +141,33 @@ fn permission_denied_is_reported_as_such() {
 }
 
 #[test]
-fn an_installed_app_is_not_supported_yet_and_nothing_runs() {
+fn an_installed_app_is_launched_by_its_id_and_named_in_the_reply() {
     let os = MockOs::default();
+
+    let result = execute(
+        &Action::LaunchInstalled {
+            id: "A!App".into(),
+            name: "Notes".into(),
+            target: None,
+        },
+        &os,
+    );
+
+    assert_eq!(
+        result,
+        ActionResult::Ok {
+            message: "Launched Notes".into()
+        }
+    );
+    assert_eq!(
+        *os.calls.lock().unwrap(),
+        vec![Call::LaunchInstalled("A!App".into())]
+    );
+}
+
+#[test]
+fn an_installed_app_that_fails_is_reported_by_name() {
+    let os = MockOs::failing(io::ErrorKind::NotFound);
 
     let result = execute(
         &Action::LaunchInstalled {
@@ -145,11 +178,45 @@ fn an_installed_app_is_not_supported_yet_and_nothing_runs() {
         &os,
     );
 
-    assert!(os.calls.lock().unwrap().is_empty());
     assert_eq!(
         result,
         ActionResult::Failed {
-            reason: "Couldn't open Spotify: not supported yet".into()
+            reason: "Couldn't open Spotify: not found".into()
         }
     );
+    assert_eq!(
+        *os.calls.lock().unwrap(),
+        vec![Call::LaunchInstalled("Spotify.Id".into())]
+    );
+}
+
+#[test]
+fn this_pc_is_opened_through_the_adapter() {
+    let os = MockOs::default();
+
+    let result = execute(&Action::OpenThisPc, &os);
+
+    assert_eq!(
+        result,
+        ActionResult::Ok {
+            message: "Opened This PC".into()
+        }
+    );
+    assert_eq!(*os.calls.lock().unwrap(), vec![Call::OpenThisPc]);
+}
+
+#[test]
+fn this_pc_failing_is_reported_honestly() {
+    let os = MockOs::failing(io::ErrorKind::PermissionDenied);
+
+    let result = execute(&Action::OpenThisPc, &os);
+
+    match result {
+        ActionResult::Failed { reason } => {
+            assert!(reason.starts_with("Couldn't open This PC:"), "{reason}");
+            assert!(reason.contains("permission denied"), "{reason}");
+        }
+        other => panic!("expected Failed, got {other:?}"),
+    }
+    assert_eq!(*os.calls.lock().unwrap(), vec![Call::OpenThisPc]);
 }

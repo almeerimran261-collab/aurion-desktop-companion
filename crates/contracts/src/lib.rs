@@ -59,6 +59,8 @@ pub enum Action {
         name: String,
         #[ts(type = "string | null")]
         target: Option<PathBuf>,
+        /// Whether the entry passes its own arguments to `target`.
+        has_arguments: bool,
     },
 }
 
@@ -71,6 +73,9 @@ pub struct InstalledApp {
     pub id: String,
     /// The file the entry starts, when it is known.
     pub target: Option<PathBuf>,
+    /// Whether the entry passes its own arguments to `target`. Only the fact is kept,
+    /// never the arguments themselves.
+    pub has_arguments: bool,
 }
 
 /// A question the user must answer before a proposed action runs.

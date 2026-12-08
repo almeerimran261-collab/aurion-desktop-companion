@@ -52,6 +52,11 @@ fn keep(name: &str, id: &str, target: Option<&Path>) -> bool {
     !(id.contains(['\\', '/']) && is_document(Path::new(id)))
 }
 
+/// Whether a shortcut passes arguments of its own.
+fn has_arguments(arguments: Option<&str>) -> bool {
+    arguments.is_some_and(|text| !text.trim().is_empty())
+}
+
 fn is_web_link(text: &str) -> bool {
     let text = text.trim().to_lowercase();
     text.contains("://") || text.starts_with("mailto:")
@@ -76,7 +81,9 @@ mod os {
     use contracts::InstalledApp;
     use windows::core::{Interface, PCWSTR, PWSTR};
     use windows::Win32::Foundation::RPC_E_CHANGED_MODE;
-    use windows::Win32::Storage::EnhancedStorage::PKEY_Link_TargetParsingPath;
+    use windows::Win32::Storage::EnhancedStorage::{
+        PKEY_Link_Arguments, PKEY_Link_TargetParsingPath,
+    };
     use windows::Win32::System::Com::{
         CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_APARTMENTTHREADED,
         COINIT_DISABLE_OLE1DDE,
@@ -89,7 +96,7 @@ mod os {
     };
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
-    use super::keep;
+    use super::{has_arguments, keep};
 
     pub(super) fn installed_apps() -> io::Result<Vec<InstalledApp>> {
         let _com = Com::init()?;
@@ -126,6 +133,7 @@ mod os {
                     name: name.trim().to_string(),
                     id,
                     target,
+                    has_arguments: has_arguments(link_arguments(&item).as_deref()),
                 });
             }
         }
@@ -146,6 +154,15 @@ mod os {
         Some(take_string(text))
             .filter(|s| !s.trim().is_empty())
             .map(PathBuf::from)
+    }
+
+    /// The arguments a shortcut passes to its target. Only used to tell whether there are
+    /// any; the text is dropped straight away.
+    fn link_arguments(item: &IShellItem) -> Option<String> {
+        let item: IShellItem2 = item.cast().ok()?;
+        // SAFETY: `item` is live and the key is a valid property key.
+        let text = unsafe { item.GetString(&PKEY_Link_Arguments) }.ok()?;
+        Some(take_string(text))
     }
 
     /// Copy a shell-allocated string and free it.
@@ -316,6 +333,14 @@ mod tests {
     fn entries_without_a_name_or_id_are_left_out() {
         assert!(!keep("  ", "x", None));
         assert!(!keep("App", " ", None));
+    }
+
+    #[test]
+    fn only_non_blank_arguments_count() {
+        assert!(has_arguments(Some("/e,::{GUID}")));
+        assert!(!has_arguments(Some("  ")));
+        assert!(!has_arguments(Some("")));
+        assert!(!has_arguments(None));
     }
 
     #[test]

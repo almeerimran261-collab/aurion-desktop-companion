@@ -239,6 +239,7 @@ mod tests {
             name: name.into(),
             id: name.into(),
             target: None,
+            has_arguments: false,
         });
         let cfg = SafetyConfig {
             installed: Arc::new(installed.to_vec()),

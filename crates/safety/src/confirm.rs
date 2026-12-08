@@ -24,6 +24,9 @@ const NAME_PHRASES: &[&str] = &[
     "command line",
     "command palette",
     "subsystem for linux",
+    "control panel",
+    "quick assist",
+    "remote desktop",
 ];
 
 /// A name that is exactly one of these needs a Yes.
@@ -87,7 +90,22 @@ const TARGET_FILES: &[&str] = &[
     "mdsched.exe",
     "appverif.exe",
     "perfmon.exe",
+    "conhost.exe",
+    "regsvr32.exe",
+    "forfiles.exe",
+    "msbuild.exe",
+    "schtasks.exe",
+    "reg.exe",
+    "sc.exe",
+    "wmic.exe",
+    "ssh.exe",
+    "mstsc.exe",
+    "quickassist.exe",
 ];
+
+/// Programs that need a Yes when the entry passes them arguments of its own: Explorer can
+/// open anything it is given, so only a plain File Explorer runs at once.
+const TARGET_FILES_WITH_ARGUMENTS: &[&str] = &["explorer.exe"];
 
 /// Consoles, control panel items and scripts.
 const TARGET_EXTENSIONS: &[&str] = &["msc", "cpl", "bat", "cmd", "ps1", "vbs", "reg", "hta"];
@@ -100,12 +118,18 @@ const TARGET_PARTS: &[&str] = &["unins", "install", "setup"];
 /// the other actions are limited by `validate`, or were chosen by the user in Settings.
 pub fn needs_confirmation(action: &Action) -> bool {
     match action {
-        Action::LaunchInstalled { id, name, target } => {
+        Action::LaunchInstalled {
+            id,
+            name,
+            target,
+            has_arguments,
+        } => {
+            let risky = |file: &Path| risky_target(file, *has_arguments);
             risky_name(name)
-                || target.as_deref().is_some_and(risky_target)
+                || target.as_deref().is_some_and(risky)
                 // A backstop for when the target could not be read: many ids are paths,
                 // such as "{GUID}\cmd.exe".
-                || (id.contains(['\\', '/']) && risky_target(Path::new(id)))
+                || (id.contains(['\\', '/']) && risky(Path::new(id)))
         }
         Action::LaunchApp { .. }
         | Action::OpenPath { .. }
@@ -124,7 +148,7 @@ fn risky_name(name: &str) -> bool {
 }
 
 /// Judged by the file name only, not the folders it is in.
-fn risky_target(target: &Path) -> bool {
+fn risky_target(target: &Path, has_arguments: bool) -> bool {
     let Some(file) = target.file_name() else {
         return false;
     };
@@ -133,6 +157,7 @@ fn risky_target(target: &Path) -> bool {
     let file = file.trim_end_matches(['.', ' ']);
     let (stem, extension) = file.rsplit_once('.').unwrap_or((file, ""));
     TARGET_FILES.contains(&file)
+        || (has_arguments && TARGET_FILES_WITH_ARGUMENTS.contains(&file))
         || TARGET_EXTENSIONS.contains(&extension)
         || TARGET_PARTS.iter().any(|part| stem.contains(part))
 }

@@ -114,6 +114,7 @@ fn resolve_installed(key: &str, cfg: &SafetyConfig) -> Result<Option<Action>, Sa
         id: found.id.clone(),
         name: found.name.clone(),
         target: found.target.clone(),
+        has_arguments: found.has_arguments,
     }))
 }
 

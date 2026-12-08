@@ -149,6 +149,7 @@ fn an_installed_app_is_launched_by_its_id_and_named_in_the_reply() {
             id: "A!App".into(),
             name: "Notes".into(),
             target: None,
+            has_arguments: false,
         },
         &os,
     );
@@ -174,6 +175,7 @@ fn an_installed_app_that_fails_is_reported_by_name() {
             id: "Spotify.Id".into(),
             name: "Spotify".into(),
             target: Some(PathBuf::from(r"C:\Apps\spotify.exe")),
+            has_arguments: false,
         },
         &os,
     );

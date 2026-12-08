@@ -28,7 +28,7 @@ use safety::Source;
 
 use crate::fallback::{needs_model, suggested_intent};
 use crate::known_folders::KnownFolders;
-use crate::pipeline::{step, Assistant, RUN_AT_ONCE};
+use crate::pipeline::{audited_refusal, step, Assistant, RUN_AT_ONCE};
 use crate::state::StateInput;
 
 /// How long a question stays open.
@@ -421,31 +421,37 @@ impl Assistant {
         (epoch, mark): (u64, u64),
         command: Command<'_>,
     ) -> ActionResult {
-        let refuse = |intent: &Intent, reason: String, exchange: Exchange| {
-            let refused = failed(reason);
-            self.record_audit_from(
-                command.text,
-                intent,
-                &refused,
-                Source::Cloud,
-                Some("refused"),
-            );
-            cloud.remember(
-                epoch,
-                Exchange {
-                    outcome: "refused",
-                    ..exchange
-                },
-            );
-            self.finish(command.generation, command.intent, refused, command.voice)
-        };
+        // `audited`: what the audit log records instead of `reason`, if anything.
+        let refuse =
+            |intent: &Intent, reason: String, audited: Option<String>, exchange: Exchange| {
+                let refused = failed(reason);
+                self.record_audit_from(
+                    command.text,
+                    intent,
+                    &audited.map_or_else(|| refused.clone(), failed),
+                    Source::Cloud,
+                    Some("refused"),
+                );
+                cloud.remember(
+                    epoch,
+                    Exchange {
+                        outcome: "refused",
+                        ..exchange
+                    },
+                );
+                self.finish(command.generation, command.intent, refused, command.voice)
+            };
         let suggested = match suggested_intent(reply, &cloud.folders) {
             Ok(suggested) => suggested,
-            Err(reason) => return refuse(command.intent, reason, exchange),
+            Err(reason) => return refuse(command.intent, reason, None, exchange),
         };
         let action = match safety::validate(&suggested, &self.current_config()) {
             Ok(action) => action,
-            Err(err) => return refuse(&suggested, err.to_string(), exchange),
+            // Named apps are matched on this PC, as typed ones are, and refused the same way.
+            Err(err) => {
+                let audited = audited_refusal(&err);
+                return refuse(&suggested, self.refusal(err), audited, exchange);
+            }
         };
         let pending = Pending {
             id: 0,

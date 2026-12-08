@@ -1253,3 +1253,60 @@ fn without_a_lister_an_unknown_name_is_reported_as_before() {
         }
     );
 }
+
+const STUDIO_WORDS: [&str; 6] = ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot"];
+
+/// Six installed apps that all match "studio".
+fn studios() -> Vec<InstalledApp> {
+    STUDIO_WORDS
+        .iter()
+        .map(|word| installed(&format!("Studio {word}"), &format!("id-{word}")))
+        .collect()
+}
+
+#[test]
+fn an_ambiguous_name_is_shown_but_its_matches_are_not_audited() {
+    let os = MockOs::default();
+    let tts = Arc::new(FakeTts::new());
+    let dir = tempfile::tempdir().unwrap();
+    let audit_path = dir.path().join("audit.jsonl");
+    let assistant = Assistant::new(
+        SafetyConfig::default_windows(),
+        Box::new(os.clone()),
+        AuditLog::new(audit_path.clone()),
+        Box::new(|_| {}),
+    )
+    .with_speaker(Box::new(SharedTts(Arc::clone(&tts))))
+    .with_app_lister(Box::new(|| Ok(studios())));
+    assistant.refresh_apps();
+    let shown = "Several apps match: Studio Alpha, Studio Bravo, Studio Charlie, Studio Delta, \
+                 Studio Echo. Say the full name.";
+
+    let typed = assistant.submit("open studio");
+    assistant.start_listening().unwrap();
+    let spoken = assistant.submit_voice("open studio");
+
+    for result in [&typed, &spoken] {
+        assert_eq!(
+            *result,
+            ActionResult::Failed {
+                reason: shown.into()
+            }
+        );
+    }
+    assert_eq!(tts.spoken(), [voice::speakable(shown)]);
+    assert!(os.calls.lock().unwrap().is_empty());
+    let lines = audit_lines(&audit_path);
+    assert_eq!(lines.len(), 2);
+    for line in &lines {
+        assert_eq!(
+            line["outcome"]["reason"],
+            "Several apps matched (6); nothing opened."
+        );
+    }
+    let text = std::fs::read_to_string(&audit_path).unwrap();
+    for word in STUDIO_WORDS {
+        assert!(!text.contains(word), "{word} in {text}");
+    }
+    assert!(!text.contains("id-"), "{text}");
+}

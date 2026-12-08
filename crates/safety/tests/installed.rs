@@ -143,7 +143,7 @@ fn several_matches_open_nothing_and_name_at_most_five_sorted() {
     );
     assert!(matches!(
         open("studio", &cfg_with(&six)),
-        Err(SafetyError::AmbiguousApp(_))
+        Err(SafetyError::AmbiguousApp { count: 6, .. })
     ));
 }
 

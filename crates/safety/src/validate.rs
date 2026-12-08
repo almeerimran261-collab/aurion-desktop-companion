@@ -32,8 +32,10 @@ const ALLOWED_FILE_EXTENSIONS: &[&str] = &[
 pub enum SafetyError {
     #[error("I don't know an app called \"{0}\".")]
     UnknownApp(String),
-    #[error("Several apps match: {0}. Say the full name.")]
-    AmbiguousApp(String),
+    /// `names`: at most five of them, for the user. `count`: how many matched in all, for
+    /// the audit log, which never records installed-app names.
+    #[error("Several apps match: {names}. Say the full name.")]
+    AmbiguousApp { names: String, count: usize },
     #[error("I don't know a site called \"{0}\". Try a full address like example.com.")]
     UnknownSite(String),
     #[error("{0}")]
@@ -103,7 +105,10 @@ fn resolve_installed(key: &str, cfg: &SafetyConfig) -> Result<Option<Action>, Sa
                 .take(MAX_NAMED_MATCHES)
                 .map(|app| collapse_whitespace(&app.name))
                 .collect();
-            return Err(SafetyError::AmbiguousApp(names.join(", ")));
+            return Err(SafetyError::AmbiguousApp {
+                names: names.join(", "),
+                count: matches.len(),
+            });
         }
         None => match matches.into_values().next() {
             Some(only) => only,

@@ -920,6 +920,68 @@ fn an_ambiguous_name_is_not_sent_to_the_cloud() {
 }
 
 #[test]
+fn an_ambiguous_suggestion_is_shown_but_its_matches_are_not_audited() {
+    let words = ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot"];
+    let f = fixture_built(
+        FakeProvider::new(vec![suggestion(ReplyKind::OpenApp, "studio")]),
+        MockOs::default(),
+        KnownFolders::default(),
+        move |a| {
+            a.with_app_lister(Box::new(move || {
+                Ok(words
+                    .iter()
+                    .map(|w| installed(&format!("Studio {w}"), &format!("id-{w}"), None))
+                    .collect())
+            }))
+        },
+    );
+    f.assistant.set_cloud_enabled(true);
+
+    let result = f.assistant.submit(VAGUE);
+
+    assert_eq!(
+        result,
+        failed(
+            "Several apps match: Studio Alpha, Studio Bravo, Studio Charlie, Studio Delta, \
+             Studio Echo. Say the full name."
+        )
+    );
+    assert!(os_calls(&f).is_empty());
+    let lines = audit_lines(&f.audit_path);
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0]["decision"], "refused");
+    assert_eq!(
+        lines[0]["outcome"]["reason"],
+        "Several apps matched (6); nothing opened."
+    );
+    let text = std::fs::read_to_string(&f.audit_path).unwrap();
+    for word in words {
+        assert!(!text.contains(word), "{word} in {text}");
+    }
+    assert!(!text.contains("id-"), "{text}");
+}
+
+#[test]
+fn an_unknown_suggested_app_with_an_unreadable_list_says_so() {
+    let f = fixture_built(
+        FakeProvider::new(vec![suggestion(ReplyKind::OpenApp, "banana")]),
+        MockOs::default(),
+        KnownFolders::default(),
+        |a| a.with_app_lister(Box::new(|| Err(io::Error::other("no list today")))),
+    );
+    f.assistant.set_cloud_enabled(true);
+
+    let result = f.assistant.submit(VAGUE);
+
+    assert_eq!(
+        result,
+        failed("I couldn't read your installed apps, so I can't open \"banana\".")
+    );
+    assert!(os_calls(&f).is_empty());
+    assert_eq!(decisions(&f), ["refused"]);
+}
+
+#[test]
 fn installed_names_are_not_sent() {
     let f = fixture(answers(&["ok", "ok"]));
 

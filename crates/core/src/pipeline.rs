@@ -515,9 +515,11 @@ impl Assistant {
     /// Handle a command the rules understood (or could not) without the model: run it at
     /// once, ask about it, or say why not. No lock is held while the action runs.
     fn run(&self, text: &str, intent: &Intent, generation: u64, voice: bool) -> ActionResult {
-        let refused = |reason: String| {
+        let refused = |reason: String, audited: Option<String>| {
             let result = ActionResult::Failed { reason };
-            self.record_audit(text, intent, &result);
+            let logged =
+                audited.map_or_else(|| result.clone(), |reason| ActionResult::Failed { reason });
+            self.record_audit(text, intent, &logged);
             self.finish(generation, intent, result, voice)
         };
         let action = match intent {
@@ -528,10 +530,13 @@ impl Assistant {
                 self.record_audit(text, intent, &result);
                 return self.finish(generation, intent, result, voice);
             }
-            Intent::Unknown { .. } => return refused(NOT_UNDERSTOOD_MESSAGE.into()),
+            Intent::Unknown { .. } => return refused(NOT_UNDERSTOOD_MESSAGE.into(), None),
             _ => match safety::validate(intent, &self.current_config()) {
                 Ok(action) => action,
-                Err(err) => return refused(self.refusal(err)),
+                Err(err) => {
+                    let audited = audited_refusal(&err);
+                    return refused(self.refusal(err), audited);
+                }
             },
         };
         if safety::needs_confirmation(&action) {
@@ -600,6 +605,17 @@ impl Assistant {
 
     pub(crate) fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// What the audit log records instead of a refusal's text, when that text would name
+/// installed apps: only how many matched. `None`: record the text shown.
+pub(crate) fn audited_refusal(err: &SafetyError) -> Option<String> {
+    match err {
+        SafetyError::AmbiguousApp { count, .. } => {
+            Some(format!("Several apps matched ({count}); nothing opened."))
+        }
+        _ => None,
     }
 }
 

@@ -1,6 +1,6 @@
 # Code of Conduct
 
-We want AURION to be a friendly, respectful project for everyone who contributes.
+We want Milo to be a friendly, respectful project for everyone who contributes.
 
 **Expected:** be kind and patient, give feedback on the work and not the person, accept feedback gracefully, and help newcomers (including with Rust).
 

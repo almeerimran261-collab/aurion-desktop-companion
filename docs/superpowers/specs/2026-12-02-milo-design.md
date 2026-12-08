@@ -1,10 +1,10 @@
-# AURION — Design Document (v0.1, for approval)
+# Milo — Design Document (v0.1, for approval)
 
 Date: 2026-12-02 · Status: **Draft awaiting team approval — no code is written until approved**
 
 ## 1. Intent and why
 
-AURION is a personal AI desktop companion for Windows. Primary purpose: **daily personal use by the three of us**. Secondary: strong portfolio project for job applications. Course grading is not a driver.
+Milo is a personal AI desktop companion for Windows. Primary purpose: **daily personal use by the three of us**. Secondary: strong portfolio project for job applications. Course grading is not a driver.
 
 Because it is for real daily use, **reliability beats feature count**: a command that works every time is worth more than an impressive feature that works sometimes. The assistant must never claim an action succeeded when it failed.
 
@@ -118,7 +118,7 @@ Cut order if behind: visualizer → VS Code extension polish (fallback: paste co
 
 ## 9. Repository
 
-Name: `aurion-desktop-companion`. License: MIT or Apache-2.0 (team to choose). Protected `main`, feature branches `feature/<area>-<topic>`, PRs with one non-owner review, squash merge, Conventional Commits, Issues + milestones V1/V2/V3, `.gitignore` for `.env`, model files, build output from first commit.
+Name: `milo-desktop-companion`. License: MIT or Apache-2.0 (team to choose). Protected `main`, feature branches `feature/<area>-<topic>`, PRs with one non-owner review, squash merge, Conventional Commits, Issues + milestones V1/V2/V3, `.gitignore` for `.env`, model files, build output from first commit.
 
 ```
 apps/ (none)    src-tauri/   ui/   crates/{contracts,core,router,safety,actions,voice,llm}

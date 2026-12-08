@@ -1,4 +1,4 @@
-//! Cloud language model support for AURION.
+//! Cloud language model support for Milo.
 //!
 //! This crate only turns a sentence into a reply. It cannot run anything: it
 //! does not depend on `actions`, and a reply is untrusted text for the caller
@@ -15,7 +15,7 @@ pub use prompt::{request_body, Exchange, LlmRequest, MAX_HISTORY, MAX_SENTENCE_C
 pub use reply::{
     parse_reply, LlmReply, ReplyKind, MAX_ANSWER_CHARS, MAX_HISTORY_VALUE_CHARS, MAX_VALUE_CHARS,
 };
-pub use secret::{clean_key, CredentialStore, SecretStore};
+pub use secret::{clean_key, move_key, CredentialStore, SecretStore};
 
 /// Why the model gave no usable reply. The messages are shown to the user.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

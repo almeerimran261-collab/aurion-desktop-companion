@@ -1,4 +1,4 @@
-# AURION Milestone 1 — Walking Skeleton Implementation Plan
+# Milo Milestone 1 — Walking Skeleton Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. (Team members implementing by hand follow the same steps.)
 
@@ -8,7 +8,7 @@
 
 **Tech Stack:** Rust (stable), Tauri 2, React + TypeScript (Vite), pnpm, `ts-rs` (type generation), `serde`/`serde_json`, `thiserror`, `open` crate, Vitest + React Testing Library, GitHub Actions.
 
-**Spec:** `docs/superpowers/specs/2026-12-02-aurion-design.md`
+**Spec:** `docs/superpowers/specs/2026-12-02-milo-design.md`
 
 ## Global Constraints
 
@@ -63,7 +63,7 @@ Tasks 1–2 come first. After Task 2, tasks 4, 5, 6, 7 and 8 can proceed in para
 - Produces: a workspace that builds with `cargo build --workspace` and `pnpm -C ui install`; the CI workflow every later task relies on.
 
 - [ ] **Step 1: Install prerequisites on each machine** — Rust via rustup (stable, MSVC target), Visual Studio C++ Build Tools, Node LTS and pnpm. Document exact steps in `README.md`. Verify: `rustc --version`, `cargo --version`, `pnpm --version` all print versions.
-- [ ] **Step 2: Initialise git and create the GitHub repo** `aurion-desktop-companion` (the team chooses the license and visibility); create `main` with protection requiring a PR and one review. Commands go in `CONTRIBUTING.md`.
+- [ ] **Step 2: Initialise git and create the GitHub repo** `milo-desktop-companion` (the team chooses the license and visibility); create `main` with protection requiring a PR and one review. Commands go in `CONTRIBUTING.md`.
 - [ ] **Step 3: Create the workspace `Cargo.toml`** listing members `crates/*` and `src-tauri`; `.gitignore` covers `target/`, `node_modules/`, `.env`, `*.bin`, `*.gguf`, `ui/dist/`.
 - [ ] **Step 4: Write `ci.yml`** on `windows-latest` running the five commands from Global Constraints (skip the Rust steps until the first crate exists by using `--workspace` with an empty-but-valid member).
 - [ ] **Step 5: Verify** a PR from `feature/infra-ci` shows a green CI run, and a second teammate builds from a fresh clone following only the README.
@@ -101,9 +101,9 @@ Tasks 1–2 come first. After Task 2, tasks 4, 5, 6, 7 and 8 can proceed in para
 - Produces: Tauri commands `ping() -> String` (returns `"pong"`; removed in Task 9), later `submit_command(text: String) -> ActionResult` and `cancel() -> ()`; event name constant `pub const EVENT_NAME: &str = "assistant://event"` carrying `AssistantEvent`.
 
 - [ ] **Step 1: Write the failing test `ping_returns_pong`** calling `commands::ping()` directly, asserting `"pong"`.
-- [ ] **Step 2: Run** `cargo test -p aurion-app` — expect FAIL.
+- [ ] **Step 2: Run** `cargo test -p milo-app` — expect FAIL.
 - [ ] **Step 3: Implement** `ping` as a `#[tauri::command]`; scaffold the Tauri 2 app with one window (hidden on close, not quit), and `tray.rs` with a tray icon whose click shows/hides the window and menu items **Show** and **Quit**.
-- [ ] **Step 4: Run** `cargo test -p aurion-app` — expect PASS. Then `pnpm -C ui tauri dev` and confirm manually: the window opens, the tray icon appears, clicking it toggles the window, and Quit exits the process.
+- [ ] **Step 4: Run** `cargo test -p milo-app` — expect PASS. Then `pnpm -C ui tauri dev` and confirm manually: the window opens, the tray icon appears, clicking it toggles the window, and Quit exits the process.
 - [ ] **Step 5: Commit** `feat(shell): tauri window, tray and ping command`.
 
 ### Task 4: `core` state machine (Owner: B; ~10h; depends on 2)
@@ -133,9 +133,9 @@ Transition table to implement:
 | anything else | any other input | `TransitionError` |
 
 - [ ] **Step 1: Write failing tests** named `idle_to_processing_on_begin`, `processing_to_idle_on_success`, `processing_to_error_on_failure`, `error_resets_to_idle`, `cancel_from_every_state_returns_idle` (loop over all five states), `begin_while_processing_is_rejected_and_state_unchanged`, `cancel_while_idle_is_noop_ok`.
-- [ ] **Step 2: Run** `cargo test -p aurion-core` — expect FAIL.
+- [ ] **Step 2: Run** `cargo test -p milo-core` — expect FAIL.
 - [ ] **Step 3: Implement** `StateMachine::handle` as a single `match (state, input)` mirroring the table.
-- [ ] **Step 4: Run** the tests — expect PASS. Also run `cargo clippy -p aurion-core -- -D warnings`.
+- [ ] **Step 4: Run** the tests — expect PASS. Also run `cargo clippy -p milo-core -- -D warnings`.
 - [ ] **Step 5: Commit** `feat(core): assistant state machine with cancel`.
 
 ### Task 5: `router` crate (Owner: B; ~10h; depends on 2)
@@ -227,10 +227,10 @@ Rules: app names resolve only through `cfg.apps` (lowercased key); site targets 
   - Tauri commands `submit_command(text: String) -> ActionResult` and `cancel() -> ()`, which forward events on `EVENT_NAME`.
 
 - [ ] **Step 1: Write failing tests** `submit_open_notepad_launches_and_returns_ok_and_ends_idle`, `submit_unknown_text_returns_failed_not_understood_and_ends_in_error_then_idle` (uses `Intent::Unknown`), `os_failure_returns_failed_and_state_error` (mock fails), `submit_while_processing_is_rejected`, `cancel_while_idle_is_noop`, `events_are_emitted_in_order`, and for audit `record_appends_one_json_line_per_entry` plus `audit_write_failure_does_not_hide_action_result`.
-- [ ] **Step 2: Run** `cargo test -p aurion-core -p safety` — expect FAIL.
-- [ ] **Step 3: Implement `Assistant::submit`** as: begin processing → `router::parse` → `safety::validate` (map `SafetyError` to `Failed`) → `actions::execute` → audit record → state `Idle` or `Error`, then emit events. The audit file lives under the app data dir (`%APPDATA%\aurion\audit.jsonl`).
+- [ ] **Step 2: Run** `cargo test -p milo-core -p safety` — expect FAIL.
+- [ ] **Step 3: Implement `Assistant::submit`** as: begin processing → `router::parse` → `safety::validate` (map `SafetyError` to `Failed`) → `actions::execute` → audit record → state `Idle` or `Error`, then emit events. The audit file lives under the app data dir (`%APPDATA%\milo\audit.jsonl`).
 - [ ] **Step 4: Run** the tests — expect PASS.
-- [ ] **Step 5: Wire Tauri commands** to a single shared `Assistant` behind a mutex and remove `ping`. Add Playwright (or Tauri WebDriver) test `typing_open_github_reports_success` using the mock adapter via an env flag `AURION_MOCK_OS=1`.
+- [ ] **Step 5: Wire Tauri commands** to a single shared `Assistant` behind a mutex and remove `ping`. Add Playwright (or Tauri WebDriver) test `typing_open_github_reports_success` using the mock adapter via an env flag `Milo_MOCK_OS=1`.
 - [ ] **Step 6: Manual acceptance** on a real machine: type `open github` (browser opens), `open notepad` (Notepad opens), `open folder D:\destop_buddy` (Explorer opens), `open file C:\Windows\notepad.exe` (rejected with a clear message), `javascript:alert(1)` (rejected); each appears in `audit.jsonl`.
 - [ ] **Step 7: Commit** `feat: wire end-to-end pipeline with audit log`.
 
@@ -239,7 +239,7 @@ Rules: app names resolve only through `cfg.apps` (lowercased key); site targets 
 **Files:**
 - Create/Modify: `README.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `docs/architecture.md`, `docs/adr/0001-tauri-rust.md`, `LICENSE`, `CHANGELOG.md`
 
-- [ ] **Step 1: Write the README** with what AURION is, setup steps from Task 1, how to run and test, and the screenshot from Task 8.
+- [ ] **Step 1: Write the README** with what Milo is, setup steps from Task 1, how to run and test, and the screenshot from Task 8.
 - [ ] **Step 2: Write `CONTRIBUTING.md`** with the branching, PR and commit rules from Global Constraints.
 - [ ] **Step 3: Write ADR-0001** (context, decision, consequences) recording why Tauri + Rust was chosen over Electron.
 - [ ] **Step 4: Verify** a teammate who did not write the docs sets up and runs the app using only the README. Commit `docs: readme, contributing and adr-0001`.

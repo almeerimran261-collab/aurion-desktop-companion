@@ -32,7 +32,7 @@ describe("ResultView", () => {
     expect(screen.getByText("From the cloud model (Groq)")).toBeInTheDocument();
   });
 
-  it("does not label AURION's own messages as the cloud model's", () => {
+  it("does not label Milo's own messages as the cloud model's", () => {
     render(<ResultView result={{ type: "Ok", message: "Done" }} onClearChat={vi.fn()} />);
 
     expect(screen.queryByText("From the cloud model (Groq)")).toBeNull();

@@ -1,14 +1,14 @@
-# AURION Milestone 2: Global Shortcut and Settings Implementation Plan
+# Milo Milestone 2: Global Shortcut and Settings Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Let the user summon AURION with a configurable global shortcut and manage their own allowed apps and sites from a settings screen, with every change taking effect immediately and safely.
+**Goal:** Let the user summon Milo with a configurable global shortcut and manage their own allowed apps and sites from a settings screen, with every change taking effect immediately and safely.
 
 **Architecture:** A new pure `settings` crate loads, validates and saves a `settings.json` file and merges it into the existing `SafetyConfig` allowlist. `Assistant` gains a hot-swappable config. `src-tauri` adds a shortcut module and three commands. The React UI gets a settings view and focuses the command box when summoned. Rust stays the source of truth for types (`contracts`, generated into `ui/src/generated/`).
 
 **Tech Stack:** Rust (existing workspace), `tauri-plugin-global-shortcut` 2, React 19 + Vitest (existing), `serde_json`, `thiserror`, `tempfile` (tests).
 
-**Spec:** `docs/superpowers/specs/2026-12-02-aurion-design.md` (weeks 4-5 row: "UI, settings, allowlist, cancel, audit log"; V1 features 2 and 12; section 6 allowlist rule). Milestone 1 plan: `docs/superpowers/plans/2026-12-02-aurion-milestone-1-walking-skeleton.md`.
+**Spec:** `docs/superpowers/specs/2026-12-02-milo-design.md` (weeks 4-5 row: "UI, settings, allowlist, cancel, audit log"; V1 features 2 and 12; section 6 allowlist rule). Milestone 1 plan: `docs/superpowers/plans/2026-12-02-milo-milestone-1-walking-skeleton.md`.
 
 ## Global Constraints
 
@@ -123,7 +123,7 @@ Validation rules (the contract the tests pin):
 
 ---
 
-### Task 3: Hot-swappable config and audited busy rejections in `aurion-core`
+### Task 3: Hot-swappable config and audited busy rejections in `milo-core`
 
 **Files:**
 - Modify: `crates/core/src/pipeline.rs`
@@ -137,7 +137,7 @@ Validation rules (the contract the tests pin):
   - `set_config_makes_a_new_app_openable_on_the_next_command` (before: `open foo` fails "don't know an app"; after `set_config` with `foo` allowed: succeeds).
   - `set_config_during_a_running_command_does_not_change_it_and_does_not_deadlock` (gate the OS, call `set_config` from another thread while the first command is parked, release, assert the first result is the one computed under the old config, then the next command uses the new one) [Review Focus 4]
   - `busy_rejection_is_written_to_the_audit_log` (second `submit` while the first is gated; read the audit file; expect one line with the rejected text and a failed outcome).
-- [ ] **Step 2: Run** `cargo test -p aurion-core --test pipeline`; expect FAIL.
+- [ ] **Step 2: Run** `cargo test -p milo-core --test pipeline`; expect FAIL.
 - [ ] **Step 3: Implement** `config: RwLock<SafetyConfig>`; `set_config` takes the write lock; `run` clones under a short read lock then validates. In the busy branch call `record_audit(text, &router::parse(text), &failed_result)` before returning.
 - [ ] **Step 4: Run** `cargo test --workspace`; expect all PASS (Milestone 1 tests still green).
 - [ ] **Step 5: Commit** `git commit -am "feat(core): hot-swappable safety config; audit busy rejections"`
@@ -148,7 +148,7 @@ Validation rules (the contract the tests pin):
 
 **Files:**
 - Modify: `src-tauri/Cargo.toml` (add `settings = { path = "../crates/settings" }`), `src-tauri/src/commands.rs`, `src-tauri/src/lib.rs`
-- Test: `cargo check -p aurion-app` plus Task 2/3 tests (the logic lives there; these commands are thin)
+- Test: `cargo check -p milo-app` plus Task 2/3 tests (the logic lives there; these commands are thin)
 
 **Interfaces:**
 - Consumes: `settings::{load, save, build_config, validate}`, `Assistant::set_config`, `contracts::{UserSettings, SettingsSnapshot}`.
@@ -161,7 +161,7 @@ Validation rules (the contract the tests pin):
 - [ ] **Step 1: Implement** startup: `settings::load(app_data_dir/"settings.json")`, `Assistant::new(settings::build_config(&snapshot.settings), ...)`, manage the snapshot and path. Keep `lib.rs` setup readable by moving audit/assistant creation into a small `fn build_assistant(...)`.
 - [ ] **Step 2: Implement** the three commands per the Interfaces block. `save_settings` must run `settings::validate` via `settings::save` and surface `SettingsError`'s `Display` text.
 - [ ] **Step 3: Register** the commands in `generate_handler!`.
-- [ ] **Step 4: Run** `cargo check -p aurion-app` and `cargo clippy --workspace --all-targets -- -D warnings`; expect clean.
+- [ ] **Step 4: Run** `cargo check -p milo-app` and `cargo clippy --workspace --all-targets -- -D warnings`; expect clean.
 - [ ] **Step 5: Commit** `git commit -am "feat(shell): settings commands and startup loading"`
 
 ---
@@ -175,8 +175,8 @@ Validation rules (the contract the tests pin):
 **Interfaces:**
 - Consumes: shortcut string from `UserSettings.shortcut` (already shape-validated in Task 2).
 - Produces:
-  - `pub const FOCUS_EVENT: &str = "aurion://focus-input";` (must match `FOCUS_EVENT` in `ui/src/tauriApi.ts`)
-  - `pub fn register(app: &AppHandle, shortcut: &str) -> Result<(), String>`: unregisters the previous AURION shortcut, registers the new one; on failure restores the previous and returns a message such as `"Could not use Ctrl+Alt+Space; another program may already use it."`. Never panics.
+  - `pub const FOCUS_EVENT: &str = "milo://focus-input";` (must match `FOCUS_EVENT` in `ui/src/tauriApi.ts`)
+  - `pub fn register(app: &AppHandle, shortcut: &str) -> Result<(), String>`: unregisters the previous Milo shortcut, registers the new one; on failure restores the previous and returns a message such as `"Could not use Ctrl+Alt+Space; another program may already use it."`. Never panics.
   - On key press: show the main window, unminimise, focus it, emit `FOCUS_EVENT`. On a second press while visible and focused: hide it.
 
 - [ ] **Step 1: Implement** `register` using `app.global_shortcut()` (`unregister_all`, then `on_shortcut(shortcut, handler)`); handler acts only on `ShortcutState::Pressed`. Keep the previous shortcut string in managed state so a failed replacement can restore it.
@@ -194,7 +194,7 @@ Validation rules (the contract the tests pin):
 - Test: `ui/src/components/CommandInput.test.tsx`, `ui/src/hooks/useAssistant.test.tsx` (create if absent), `ui/src/App.test.tsx` (create)
 
 **Interfaces:**
-- Produces in `tauriApi.ts`: `export const FOCUS_EVENT = "aurion://focus-input"`; `getSettings(): Promise<SettingsSnapshot>`; `saveSettings(s: UserSettings): Promise<void>`; `hideWindow(): Promise<void>`; `onFocusInput(cb: () => void): Promise<() => void>`.
+- Produces in `tauriApi.ts`: `export const FOCUS_EVENT = "milo://focus-input"`; `getSettings(): Promise<SettingsSnapshot>`; `saveSettings(s: UserSettings): Promise<void>`; `hideWindow(): Promise<void>`; `onFocusInput(cb: () => void): Promise<() => void>`.
 - `CommandInput` gains an optional prop `focusSignal?: number`; each increment focuses and selects the input.
 - `useAssistant` additionally returns `focusSignal: number`, incremented on every focus event.
 
@@ -235,11 +235,11 @@ Validation rules (the contract the tests pin):
 
 **Files:**
 - Modify: `ui/package.json` (`"test": "vitest run"`), `crates/actions/Cargo.toml` (pin `open = ">=5.4.5"`), `README.md`, `CHANGELOG.md`, `docs/architecture.md`
-- Modify (outside repo): `D:\AURION-Vault` notes
+- Modify (outside repo): `D:\Milo-Vault` notes
 
 - [ ] **Step 1:** Remove `--passWithNoTests` from the UI test script; run `pnpm.cmd -C ui test` and confirm it still passes (tests exist).
 - [ ] **Step 2:** Pin the `open` crate; run `cargo test --workspace`.
-- [ ] **Step 3:** Update README (shortcut, settings, settings file location `%APPDATA%\dev.aurion.desktop\settings.json`, how to add an app), CHANGELOG `Unreleased` entries, and the architecture doc's crate table (`settings`).
+- [ ] **Step 3:** Update README (shortcut, settings, settings file location `%APPDATA%\dev.milo.desktop\settings.json`, how to add an app), CHANGELOG `Unreleased` entries, and the architecture doc's crate table (`settings`).
 - [ ] **Step 4: Full verification:** `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `pnpm.cmd -C ui lint`, `pnpm.cmd -C ui typecheck`, `pnpm.cmd -C ui test`. Expect all green; record counts.
 - [ ] **Step 5: Acceptance (manual, record outcomes):** summon from tray with shortcut; `open notepad`; add a custom app and use it; corrupt `settings.json` by hand and relaunch (app starts, warning shown, `.bad` file present); change shortcut to one another program owns and confirm a clear error with the old one still working.
 - [ ] **Step 6:** Update the vault: `Roadmap and Progress` (V1 items 2 and 12 move to Done/Partial), `Milestone 2 Plan` (mark done, link results), `Decision Log`, `Open Items`, new daily note.

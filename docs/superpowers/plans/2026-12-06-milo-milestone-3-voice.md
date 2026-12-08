@@ -1,14 +1,14 @@
-# AURION Milestone 3: Voice Implementation Plan
+# Milo Milestone 3: Voice Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Hold a push-to-talk key, speak a command, and have AURION recognise it offline, run it through the same safe pipeline as typed text, and say the result aloud, with the microphone visibly on only while listening. Also start with Windows, and produce a first installer test build.
+**Goal:** Hold a push-to-talk key, speak a command, and have Milo recognise it offline, run it through the same safe pipeline as typed text, and say the result aloud, with the microphone visibly on only while listening. Also start with Windows, and produce a first installer test build.
 
-**Architecture:** A new `voice` crate holds three swappable pieces behind traits: `Recorder` (microphone), `SttEngine` (whisper.cpp run as a separate program, no shell) and `TtsEngine` (system speech). `aurion-core` gains a voice flow on the existing `Assistant` (Listening and Speaking states, cancel stops everything). `src-tauri` binds a hold-to-talk shortcut and glues recorder, recognizer and assistant together. Recognised text enters the pipeline exactly like typed text (router, safety, actions, audit); voice adds no new power.
+**Architecture:** A new `voice` crate holds three swappable pieces behind traits: `Recorder` (microphone), `SttEngine` (whisper.cpp run as a separate program, no shell) and `TtsEngine` (system speech). `milo-core` gains a voice flow on the existing `Assistant` (Listening and Speaking states, cancel stops everything). `src-tauri` binds a hold-to-talk shortcut and glues recorder, recognizer and assistant together. Recognised text enters the pipeline exactly like typed text (router, safety, actions, audit); voice adds no new power.
 
 **Tech Stack:** Rust workspace (existing), `cpal` (microphone), `hound` (WAV), `tts` crate (Windows speech), whisper.cpp `whisper-cli.exe` as a sidecar process, `tauri-plugin-autostart`, React/Vitest (existing).
 
-**Spec:** `docs/superpowers/specs/2026-12-02-aurion-design.md` (week 6-7 row: "Voice: push-to-talk, whisper sidecar, TTS. V1 usable"; STT decision: whisper.cpp sidecar executable behind an `SttEngine` trait; `voice` crate with `SttEngine`/`TtsEngine` traits; cancel stops STT and TTS; privacy rule: no hidden mic). Earlier plans: `docs/superpowers/plans/2026-12-02-aurion-milestone-1-walking-skeleton.md`, `docs/superpowers/plans/2026-12-03-aurion-milestone-2-shortcut-and-settings.md`.
+**Spec:** `docs/superpowers/specs/2026-12-02-milo-design.md` (week 6-7 row: "Voice: push-to-talk, whisper sidecar, TTS. V1 usable"; STT decision: whisper.cpp sidecar executable behind an `SttEngine` trait; `voice` crate with `SttEngine`/`TtsEngine` traits; cancel stops STT and TTS; privacy rule: no hidden mic). Earlier plans: `docs/superpowers/plans/2026-12-02-milo-milestone-1-walking-skeleton.md`, `docs/superpowers/plans/2026-12-03-milo-milestone-2-shortcut-and-settings.md`.
 
 ## Global Constraints
 
@@ -32,7 +32,7 @@
 | Model (default) | `ggml-base.en.bin`, 147,964,211 bytes, sha256 `a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002`, from `https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin` |
 | Model (accuracy option) | `ggml-small.en.bin`, 487,614,201 bytes, sha256 `c6138d6d58ecc8322097e0f987c32f1be8bb0a18532a3f88f734d1bbf9c41e5d` |
 | Push-to-talk release events | `global-hotkey` 0.8 on Windows emits `Released` (polls the key every 50 ms) and re-sends `Pressed` on key auto-repeat while held, so the handler must ignore `Pressed` while already listening |
-| Runtime folder | `%APPDATA%\dev.aurion.desktop\voice\` containing `whisper-cli.exe`, its DLLs and `ggml-base.en.bin` |
+| Runtime folder | `%APPDATA%\dev.milo.desktop\voice\` containing `whisper-cli.exe`, its DLLs and `ggml-base.en.bin` |
 | Recognizer command line | `whisper-cli.exe -m <model> -f <wav> -l en -nt -np` (verify flags against the real binary at execution; adjust and ledger a Ruling if they differ) |
 
 ## Review Focus
@@ -42,7 +42,7 @@ Failure modes the spec implies but a casual test list would miss, most likely fi
 1. The microphone must never stay on without the user holding the key: key auto-repeat `Pressed` events, release lost while the window hides, cancel or quit during recording, the 30 second cap. [Tasks 3, 5, 6]
 2. Silence and noise make whisper emit junk (`[BLANK_AUDIO]`, `(music)`, `Thank you.`): an empty or tag-only transcript must never run a command and must say "I didn't hear anything"; an absurdly long transcript is capped before routing. Misheard text still passes every safety check. [Tasks 2, 5]
 3. Voice not set up (missing exe or model), whisper crashing or hanging, no microphone, microphone access denied in Windows privacy settings: a clear message, no hang, state returns to Error then Idle. [Tasks 2, 3, 6]
-4. Races: release while still transcribing, cancel mid-transcription (the recognizer process is killed), a new push-to-talk press while AURION is speaking (speech stops), a double press. [Tasks 5, 6]
+4. Races: release while still transcribing, cancel mid-transcription (the recognizer process is killed), a new push-to-talk press while Milo is speaking (speech stops), a double press. [Tasks 5, 6]
 5. The temporary WAV is deleted on every path, never inside the repo, and never logged; the audit log gets only the transcript. [Tasks 2, 6]
 
 ---
@@ -159,7 +159,7 @@ Failure modes the spec implies but a casual test list would miss, most likely fi
 
 ---
 
-### Task 5: Voice flow in `aurion-core`
+### Task 5: Voice flow in `milo-core`
 
 **Files:**
 - Modify: `crates/core/Cargo.toml` (depend on `voice`), `crates/core/src/state.rs`, `crates/core/src/pipeline.rs`
@@ -192,7 +192,7 @@ Failure modes the spec implies but a casual test list would miss, most likely fi
   - `fail_listening_sets_error_emits_finished_and_audits`
   - `fail_listening_after_cancel_is_a_noop_on_state` [4]
   - `voice_transcript_with_unsafe_request_is_still_refused` (`open file C:\Windows\system32\evil.vbe` as a transcript gives `Failed`, no OS call) [2]
-- [ ] **Step 2: Run** `cargo test -p aurion-core`; expect FAIL.
+- [ ] **Step 2: Run** `cargo test -p milo-core`; expect FAIL.
 - [ ] **Step 3: Implement** the transition and methods; reuse `begin`/`finish` and the generation counter; hold no lock while speaking.
 - [ ] **Step 4: Run** `cargo test --workspace` and clippy; expect all PASS (Milestone 1 and 2 tests still green).
 - [ ] **Step 5: Commit** `git commit -am "feat(core): listening and speaking flow with cancel"`
@@ -230,7 +230,7 @@ Failure modes the spec implies but a casual test list would miss, most likely fi
   - `watchdog_releases_after_the_recording_cap` (cap shortened via a constructor argument in tests) [1]
   - `missing_whisper_files_give_the_set_up_message` [3]
   - `transcript_is_the_only_text_in_the_audit_log` (audit file contains `open notepad`, contains no path of the WAV) [5]
-- [ ] **Step 2: Run** `cargo test -p aurion-app`; expect FAIL.
+- [ ] **Step 2: Run** `cargo test -p milo-app`; expect FAIL.
 - [ ] **Step 3: Implement** `VoiceRuntime`, the two-shortcut `register`/`restore`, startup wiring in `lib.rs` (build `CpalRecorder`, `WhisperCli`, `SystemTts`; attach the speaker with `with_speaker`; if `SystemTts::new` fails, continue without a speaker and add a startup warning), and the extended `cancel` and `save_settings`.
 - [ ] **Step 4: Run** `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`; expect PASS and clean.
 - [ ] **Step 5: Commit** `git commit -am "feat(shell): push-to-talk shortcut and voice runtime"`
@@ -246,7 +246,7 @@ Failure modes the spec implies but a casual test list would miss, most likely fi
 
 **Interfaces:**
 - Consumes: generated `UserSettings` with the new fields; existing hooks.
-- Produces: `<MicIndicator state={AssistantState} />` renders a visible, accessible banner (`role="status"`, text "Microphone is on. Release the key to send.") only while `state.type === "Listening"`, and "Speaking..." text only while `Speaking`; nothing otherwise. `SettingsView` gains: a **Push-to-talk key** text field, **Speak replies aloud** checkbox, **Start AURION when I sign in to Windows** checkbox, all included in the saved payload.
+- Produces: `<MicIndicator state={AssistantState} />` renders a visible, accessible banner (`role="status"`, text "Microphone is on. Release the key to send.") only while `state.type === "Listening"`, and "Speaking..." text only while `Speaking`; nothing otherwise. `SettingsView` gains: a **Push-to-talk key** text field, **Speak replies aloud** checkbox, **Start Milo when I sign in to Windows** checkbox, all included in the saved payload.
 
 - [ ] **Step 1: Write failing tests:** `mic_indicator_shows_only_while_listening`, `mic_indicator_is_hidden_when_idle_processing_and_error`, `mic_indicator_announces_speaking`, `app_shows_the_mic_indicator_when_the_backend_reports_listening` (drive via the event listener as in `App.test.tsx`), `state_badge_shows_listening_and_speaking_labels` (existing component, confirm), settings: `shows_voice_fields_from_loaded_settings`, `toggling_speak_replies_and_start_with_windows_changes_the_payload`, `editing_push_to_talk_changes_the_payload` (assert exact `UserSettings` objects).
 - [ ] **Step 2: Run** `pnpm.cmd -C ui test`; expect FAIL.
@@ -266,10 +266,10 @@ Failure modes the spec implies but a casual test list would miss, most likely fi
 - Produces: `autostart::apply(app: &AppHandle, enabled: bool) -> Result<(), String>` (new small module `src-tauri/src/autostart.rs`) using `app.autolaunch().enable()/disable()`; the plugin is registered with the argument `--hidden`; on startup, if the process was started with `--hidden`, the main window is hidden (tray only). `save_settings` calls `apply` after the file is saved; if `apply` fails, the error text is returned and the previous autostart state is restored, with the same all-or-nothing rule as M2.
 
 - [ ] **Step 1: Write failing tests** for the pure part: `should_start_hidden_when_hidden_flag_present`, `should_start_visible_without_the_flag`, `should_start_hidden_ignores_unrelated_arguments` (function `fn started_hidden(args: &[String]) -> bool` in `autostart.rs`).
-- [ ] **Step 2: Run** `cargo test -p aurion-app`; expect FAIL.
+- [ ] **Step 2: Run** `cargo test -p milo-app`; expect FAIL.
 - [ ] **Step 3: Implement** `started_hidden`, `apply`, plugin registration, startup hiding and the `save_settings` step.
 - [ ] **Step 4: Run** `cargo test --workspace`, clippy; expect PASS and clean.
-- [ ] **Step 5: Manual check (a person):** tick the box, Save, sign out and in (or check `Settings > Apps > Startup`); AURION appears in the tray without opening a window. Untick, Save; it is gone from Startup. Record in the ledger.
+- [ ] **Step 5: Manual check (a person):** tick the box, Save, sign out and in (or check `Settings > Apps > Startup`); Milo appears in the tray without opening a window. Untick, Save; it is gone from Startup. Record in the ledger.
 - [ ] **Step 6: Commit** `git commit -am "feat(shell): optional start with Windows"`
 
 ---
@@ -281,7 +281,7 @@ Failure modes the spec implies but a casual test list would miss, most likely fi
 - Modify: `.gitignore` (nothing under `voice/` is committed)
 
 **Interfaces:**
-- Produces: `tools/fetch-whisper.ps1 [-Model base.en|small.en] [-VerifyOnly]`. Behaviour: creates `%APPDATA%\dev.aurion.desktop\voice\`; downloads the pinned zip and model URLs from the table above to a temp folder; **refuses to continue unless each file's SHA-256 equals the pinned value** (deletes the download on mismatch); extracts `whisper-cli.exe` and its DLLs into the voice folder; copies the model there; prints sizes and a final "Voice is set up." `-VerifyOnly` checks the files already in the voice folder against the pinned hashes and downloads nothing. The hash values and URLs live in one block at the top of the script so a later bump is a one-place change.
+- Produces: `tools/fetch-whisper.ps1 [-Model base.en|small.en] [-VerifyOnly]`. Behaviour: creates `%APPDATA%\dev.milo.desktop\voice\`; downloads the pinned zip and model URLs from the table above to a temp folder; **refuses to continue unless each file's SHA-256 equals the pinned value** (deletes the download on mismatch); extracts `whisper-cli.exe` and its DLLs into the voice folder; copies the model there; prints sizes and a final "Voice is set up." `-VerifyOnly` checks the files already in the voice folder against the pinned hashes and downloads nothing. The hash values and URLs live in one block at the top of the script so a later bump is a one-place change.
 - **The executor does not run the download.** It tests the script only against local fixtures.
 
 - [ ] **Step 1: Write failing tests** as a Pester-free PowerShell self-test, `tools/fetch-whisper.tests.ps1` (plain assertions, exits non-zero on failure), exercising a `Test-FileHash` function with a temp file (`correct hash passes`, `wrong hash fails and deletes the file`, `missing file fails`) and `-VerifyOnly` against a temp folder holding wrong files (reports mismatch, exit code 1).
@@ -312,7 +312,7 @@ Failure modes the spec implies but a casual test list would miss, most likely fi
 ### Task 11: Documentation and acceptance
 
 **Files:**
-- Modify: `README.md`, `CHANGELOG.md`, `docs/architecture.md`; vault notes under `D:\AURION-Vault`
+- Modify: `README.md`, `CHANGELOG.md`, `docs/architecture.md`; vault notes under `D:\Milo-Vault`
 
 - [ ] **Step 1:** README: voice section (hold the push-to-talk key, speak, release; the microphone indicator; where audio goes: nowhere, temp file deleted), setup steps (`tools\fetch-whisper.ps1`), new default shortcut, privacy statement, troubleshooting (no microphone, privacy settings, "voice isn't set up"). CHANGELOG `Unreleased` entries. Architecture doc: `voice` crate row and the voice flow diagram.
 - [ ] **Step 2: Full verification:** `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `pnpm.cmd -C ui lint`, `pnpm.cmd -C ui typecheck`, `pnpm.cmd -C ui test`; expect all green, record counts.

@@ -11,7 +11,7 @@ pub const MAX_VALUE_CHARS: usize = 2000;
 /// A reply's value is cut to this many characters when it is kept in the history.
 pub const MAX_HISTORY_VALUE_CHARS: usize = 1000;
 
-/// What the model wants AURION to do with `value`.
+/// What the model wants Milo to do with `value`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReplyKind {
     Answer,

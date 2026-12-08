@@ -40,7 +40,7 @@ const DECLINED_MESSAGE: &str = "Okay, I didn't open it.";
 /// The audited outcome of a question dropped by cancel, a new command, push-to-talk or
 /// turning cloud use off.
 const QUESTION_DROPPED_MESSAGE: &str = "I dropped the question, so nothing was opened.";
-const OUT_OF_IDS_MESSAGE: &str = "I can't ask any more questions until AURION restarts.";
+const OUT_OF_IDS_MESSAGE: &str = "I can't ask any more questions until Milo restarts.";
 const NO_KEY_MESSAGE: &str = "Cloud use is on, but no Groq API key is saved. Add it in Settings.";
 
 pub(crate) struct Cloud {
@@ -509,7 +509,7 @@ impl Assistant {
         }
         let text = voice::speakable(&format!("Open {name}? Check the window."));
         if let Err(err) = speaker.speak(&text) {
-            eprintln!("aurion: could not speak the question: {err}");
+            eprintln!("milo: could not speak the question: {err}");
         }
     }
 

@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use actions::OsAdapter;
-use aurion_core::Assistant;
 use contracts::{ActionResult, AssistantEvent, AssistantState};
+use milo_core::Assistant;
 use safety::{AuditLog, SafetyConfig};
 
 #[derive(Clone, Default)]

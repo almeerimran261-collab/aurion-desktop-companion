@@ -35,7 +35,7 @@ export function SettingsView({ onClose, onChatCleared }: Props) {
       />
 
       <p className="hint">
-        Summon key (default Ctrl+Alt+A) shows AURION. Push-to-talk (default Ctrl+Alt+V) records only while held.
+        Summon key (default Ctrl+Alt+A) shows Milo. Push-to-talk (default Ctrl+Alt+V) records only while held.
       </p>
 
       <label htmlFor="push-to-talk">Push-to-talk key</label>
@@ -60,7 +60,7 @@ export function SettingsView({ onClose, onChatCleared }: Props) {
           checked={settings.start_with_windows}
           onChange={(e) => edit({ start_with_windows: e.target.checked })}
         />
-        Start AURION when I sign in to Windows
+        Start Milo when I sign in to Windows
       </label>
 
       <h3>Apps</h3>

@@ -6,7 +6,7 @@ use voice::{speakable, SystemTts, TtsEngine};
 fn main() {
     let text = std::env::args()
         .nth(1)
-        .unwrap_or_else(|| "Hello from Aurion".into());
+        .unwrap_or_else(|| "Hello from Milo".into());
     let tts = match SystemTts::new() {
         Ok(tts) => tts,
         Err(error) => {

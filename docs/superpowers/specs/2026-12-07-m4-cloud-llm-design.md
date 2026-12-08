@@ -1,21 +1,21 @@
-# AURION Milestone 4: cloud language model (design)
+# Milo Milestone 4: cloud language model (design)
 
-Date: 2026-12-07 · Status: approved 2026-12-07 · Builds on `2026-12-02-aurion-design.md` (weeks 8–9)
+Date: 2026-12-07 · Status: approved 2026-12-07 · Builds on `2026-12-02-milo-design.md` (weeks 8–9)
 
 Items marked **(proposed)** were filled in by the writer and are open to correction. Everything else was decided by the team.
 
 ## 1. Intent and why
 
-Today AURION understands only fixed phrasings. Milestone 4 lets it understand loose phrasing and answer questions, using a cloud model.
+Today Milo understands only fixed phrasings. Milestone 4 lets it understand loose phrasing and answer questions, using a cloud model.
 
 The team wanted a local model but one machine has 8 GB of RAM, so a cloud model comes first. A local model replaces or joins it after a RAM upgrade, which the team will announce. That is why the model sits behind an interface.
 
-AURION is for daily personal use, so the earlier priorities hold: reliability over features, never report success for something that failed, and the built-in commands keep working with no model and no internet.
+Milo is for daily personal use, so the earlier priorities hold: reliability over features, never report success for something that failed, and the built-in commands keep working with no model and no internet.
 
 ## 2. Goals, non-goals, anti-goals
 
 **Goals**
-1. A sentence AURION does not understand can be answered in words, or turned into one suggested action.
+1. A sentence Milo does not understand can be answered in words, or turned into one suggested action.
 2. A suggested action passes the same safety check as a typed command and runs only after the user confirms it.
 3. Cloud use is off until the user turns it on, and the app says what is sent.
 4. Swapping or adding a provider touches one module and its wiring.
@@ -74,7 +74,7 @@ Nothing else: no file contents, screen, clipboard, user name, audit log or setti
 
 A strict-schema object with a `kind` and a text `value`:
 
-| kind | value | AURION does |
+| kind | value | Milo does |
 |---|---|---|
 | `answer` | the reply text | shows it |
 | `open_app` | an allowed app name | validate, then ask |
@@ -82,9 +82,9 @@ A strict-schema object with a `kind` and a text `value`:
 | `open_folder` | a known folder, something inside one, or a full path | validate, then ask |
 | `open_file` | a file inside a known folder, or a full path | validate, then ask |
 
-The model can name a file or subfolder inside a known folder, such as `Documents\report.pdf`. The six known folders are Desktop, Documents, Downloads, Pictures, Music and Videos **(proposed)**; AURION turns the first part into the real location on the machine (including redirected folders such as OneDrive), so the model never needs the Windows user name. The rest must be a plain relative path: no `..`, drive letter, colon or leading separator. The result then goes through the same safety check as any typed path. AURION does not search: a name that does not exist is reported as not found.
+The model can name a file or subfolder inside a known folder, such as `Documents\report.pdf`. The six known folders are Desktop, Documents, Downloads, Pictures, Music and Videos **(proposed)**; Milo turns the first part into the real location on the machine (including redirected folders such as OneDrive), so the model never needs the Windows user name. The rest must be a plain relative path: no `..`, drive letter, colon or leading separator. The result then goes through the same safety check as any typed path. Milo does not search: a name that does not exist is reported as not found.
 
-The reply is untrusted text. Anything that does not match the shape is an error, never guessed at. Answers are shown as plain text (no HTML, no clickable links), capped in length, and labelled as coming from the cloud model, so a model that claims to have done something is not mistaken for AURION reporting it. For spoken commands the answer is read aloud, cut to a sensible length.
+The reply is untrusted text. Anything that does not match the shape is an error, never guessed at. Answers are shown as plain text (no HTML, no clickable links), capped in length, and labelled as coming from the cloud model, so a model that claims to have done something is not mistaken for Milo reporting it. For spoken commands the answer is read aloud, cut to a sensible length.
 
 ### 5.4 Confirmation
 

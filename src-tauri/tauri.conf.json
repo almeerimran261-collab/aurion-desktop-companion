@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "AURION",
+  "productName": "Milo",
   "version": "0.1.0",
-  "identifier": "dev.aurion.desktop",
+  "identifier": "dev.milo.desktop",
   "build": {
     "beforeDevCommand": "pnpm.cmd --dir ../ui dev",
     "beforeBuildCommand": "pnpm.cmd --dir ../ui build",
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "AURION",
+        "title": "Milo",
         "width": 420,
         "height": 360,
         "resizable": true

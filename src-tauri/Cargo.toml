@@ -1,12 +1,12 @@
 [package]
-name = "aurion-app"
-description = "AURION desktop shell (Tauri)"
+name = "milo-app"
+description = "Milo desktop shell (Tauri)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [lib]
-name = "aurion_app_lib"
+name = "milo_app_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
@@ -15,7 +15,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 contracts = { path = "../crates/contracts" }
 settings = { path = "../crates/settings" }
-aurion-core = { path = "../crates/core" }
+milo-core = { path = "../crates/core" }
 safety = { path = "../crates/safety" }
 actions = { path = "../crates/actions" }
 voice = { path = "../crates/voice" }

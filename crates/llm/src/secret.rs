@@ -3,7 +3,9 @@
 
 use keyring::{Entry, Error};
 
-const SERVICE: &str = "dev.aurion.desktop";
+const SERVICE: &str = "dev.milo.desktop";
+/// Where the key was kept when the app was called AURION.
+const OLD_SERVICE: &str = "dev.aurion.desktop";
 const USER: &str = "groq-api-key";
 const MAX_KEY_CHARS: usize = 200;
 
@@ -21,14 +23,53 @@ pub trait SecretStore: Send + Sync {
 pub struct CredentialStore;
 
 impl CredentialStore {
-    fn entry() -> Result<Entry, Error> {
-        Entry::new(SERVICE, USER)
+    /// Moves a key saved under the app's old name to the current one.
+    pub fn move_old_key() -> Result<(), String> {
+        move_key(&Slot(OLD_SERVICE), &Slot(SERVICE))
     }
 }
 
 impl SecretStore for CredentialStore {
     fn get(&self) -> Result<Option<String>, String> {
-        match Self::entry().and_then(|entry| entry.get_password()) {
+        Slot(SERVICE).get()
+    }
+
+    fn set(&self, key: &str) -> Result<(), String> {
+        Slot(SERVICE).set(key)
+    }
+
+    /// Also removes an old-name key, so a deleted key cannot come back at the next start.
+    fn delete(&self) -> Result<(), String> {
+        Slot(OLD_SERVICE).delete()?;
+        Slot(SERVICE).delete()
+    }
+}
+
+/// Moves the key from `old` to `new`, unless `new` already has one. The old key is removed
+/// only after the new one has been saved.
+pub fn move_key(old: &dyn SecretStore, new: &dyn SecretStore) -> Result<(), String> {
+    if new.get()?.is_some() {
+        return Ok(());
+    }
+    let Some(key) = old.get()? else {
+        return Ok(());
+    };
+    new.set(&key)?;
+    old.delete()
+}
+
+/// One Credential Manager entry.
+struct Slot(&'static str);
+
+impl Slot {
+    fn entry(&self) -> Result<Entry, Error> {
+        Entry::new(self.0, USER)
+    }
+}
+
+impl SecretStore for Slot {
+    fn get(&self) -> Result<Option<String>, String> {
+        match self.entry().and_then(|entry| entry.get_password()) {
             Ok(key) => Ok(Some(key)),
             Err(Error::NoEntry) => Ok(None),
             Err(_) => Err("I couldn't read the API key from Windows Credential Manager.".into()),
@@ -36,13 +77,13 @@ impl SecretStore for CredentialStore {
     }
 
     fn set(&self, key: &str) -> Result<(), String> {
-        Self::entry()
+        self.entry()
             .and_then(|entry| entry.set_password(key))
             .map_err(|_| "I couldn't save the API key in Windows Credential Manager.".into())
     }
 
     fn delete(&self) -> Result<(), String> {
-        match Self::entry().and_then(|entry| entry.delete_credential()) {
+        match self.entry().and_then(|entry| entry.delete_credential()) {
             Ok(()) | Err(Error::NoEntry) => Ok(()),
             Err(_) => Err("I couldn't delete the API key from Windows Credential Manager.".into()),
         }

@@ -72,7 +72,7 @@ export function App() {
   return (
     <main className="panel">
       <header>
-        <h1>AURION</h1>
+        <h1>Milo</h1>
         <StateBadge state={state} />
         <button type="button" onClick={() => setShowSettings(true)}>
           Settings

@@ -60,7 +60,7 @@ describe("CloudSettings", () => {
 
     expect(box).not.toBeChecked();
     expect(box).toHaveAccessibleDescription(
-      "When on, sentences AURION doesn't understand are sent to Groq, with your last few exchanges and the names of your apps and sites. No audio or file contents are sent. Your sentence is sent exactly as written.",
+      "When on, sentences Milo doesn't understand are sent to Groq, with your last few exchanges and the names of your apps and sites. No audio or file contents are sent. Your sentence is sent exactly as written.",
     );
     await userEvent.click(box);
     expect(onChange).toHaveBeenCalledExactlyOnceWith(true);

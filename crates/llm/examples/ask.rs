@@ -14,7 +14,7 @@ fn main() {
     }
     match CredentialStore.get() {
         Ok(Some(_)) => {}
-        Ok(None) => return println!("No key saved. Add it in AURION's Settings."),
+        Ok(None) => return println!("No key saved. Add it in Milo's Settings."),
         Err(error) => return println!("{error}"),
     }
     let request = LlmRequest {

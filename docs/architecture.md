@@ -1,6 +1,6 @@
-# AURION Architecture
+# Milo Architecture
 
-See the full design: [specs/2026-12-02-aurion-design.md](superpowers/specs/2026-12-02-aurion-design.md), and for the cloud model [specs/2026-12-07-m4-cloud-llm-design.md](superpowers/specs/2026-12-07-m4-cloud-llm-design.md).
+See the full design: [specs/2026-12-02-milo-design.md](superpowers/specs/2026-12-02-milo-design.md), and for the cloud model [specs/2026-12-07-m4-cloud-llm-design.md](superpowers/specs/2026-12-07-m4-cloud-llm-design.md).
 
 ## Shared types (`crates/contracts`)
 
@@ -106,7 +106,7 @@ key released
   -> samples written to a temp WAV (the only copy of the audio)
   -> SttEngine runs whisper-cli (fixed arguments, fixed model path, offline)
   -> temp WAV deleted (also on error and cancel); at quit, VoiceRuntime::shutdown waits up to
-     2 s for the recognizer to be killed and the WAV removed; at start-up, any aurion-voice-*.wav
+     2 s for the recognizer to be killed and the WAV removed; at start-up, any milo-voice-*.wav
      in the temp folder older than 2 minutes is deleted (sweep_stale_recordings), the net for a
      crash or forced quit
   -> transcript cleaned (edge punctuation trimmed; silence-like junk such as "thank you" is

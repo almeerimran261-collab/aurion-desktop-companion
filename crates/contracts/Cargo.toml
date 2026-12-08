@@ -1,6 +1,6 @@
 [package]
 name = "contracts"
-description = "Shared types between the AURION Rust backend and TypeScript UI"
+description = "Shared types between the Milo Rust backend and TypeScript UI"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

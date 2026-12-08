@@ -1,5 +1,6 @@
 pub mod autostart;
 pub mod commands;
+mod migrate;
 pub mod shortcut;
 mod tray;
 pub mod voice_runtime;
@@ -11,9 +12,9 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use actions::WindowsAdapter;
-use aurion_core::{Assistant, KnownFolders, CONFIRM_TIMEOUT};
 use contracts::{AssistantEvent, SettingsSnapshot};
 use llm::{CredentialStore, Groq};
+use milo_core::{Assistant, KnownFolders, CONFIRM_TIMEOUT};
 use safety::AuditLog;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 use tauri_plugin_autostart::MacosLauncher;
@@ -67,6 +68,11 @@ pub fn run() {
             }
 
             let data_dir = app.path().app_data_dir()?;
+            // Before anything reads the data folder: bring over what AURION saved.
+            let copied = migrate::copy_old_data(
+                &data_dir.with_file_name(migrate::OLD_IDENTIFIER),
+                &data_dir,
+            );
             let audit_path = data_dir.join("audit.jsonl");
             let settings_path = data_dir.join("settings.json");
             let voice_dir = data_dir.join("voice");
@@ -77,9 +83,16 @@ pub fn run() {
                 STALE_RECORDING_AGE,
             );
             if swept > 0 {
-                eprintln!("aurion: deleted {swept} leftover temporary recording(s)");
+                eprintln!("milo: deleted {swept} leftover temporary recording(s)");
             }
             let mut snapshot = settings::load(&settings_path);
+            for problem in [copied, CredentialStore::move_old_key()]
+                .into_iter()
+                .filter_map(Result::err)
+            {
+                eprintln!("milo: {problem}");
+                add_warning(&mut snapshot, problem);
+            }
 
             let handle = app.handle().clone();
             // One store, so the provider reads what the key commands save.
@@ -136,7 +149,7 @@ pub fn run() {
                 &snapshot.settings.shortcut,
                 &snapshot.settings.push_to_talk,
             ) {
-                eprintln!("aurion: {message}");
+                eprintln!("milo: {message}");
                 add_warning(&mut snapshot, message);
             }
             app.manage(commands::SettingsPath(settings_path));
@@ -158,7 +171,7 @@ pub fn run() {
             }
         })
         .build(tauri::generate_context!())
-        .expect("error while building AURION");
+        .expect("error while building Milo");
 
     app.run(|app, event| {
         // Quitting (tray Quit included) never leaves the microphone or the recognizer running.
@@ -179,7 +192,7 @@ fn spawn_voice_thread(
     keys: Receiver<VoiceKey>,
 ) -> std::io::Result<()> {
     std::thread::Builder::new()
-        .name("aurion-voice".into())
+        .name("milo-voice".into())
         .spawn(move || {
             for key in keys {
                 match key {
@@ -233,18 +246,18 @@ fn expire_later(
     };
     let id = confirmation.id;
     std::thread::Builder::new()
-        .name("aurion-confirm-timeout".into())
+        .name("milo-confirm-timeout".into())
         .spawn(move || {
             std::thread::sleep(after);
             expire(id);
         })
-        .map_err(|err| eprintln!("aurion: could not time the question: {err}"))
+        .map_err(|err| eprintln!("milo: could not time the question: {err}"))
         .ok()
 }
 
 fn send_event(app: &AppHandle, event: &AssistantEvent) {
     if let Err(err) = app.emit(commands::EVENT_NAME, event) {
-        eprintln!("aurion: could not send event to the UI: {err}");
+        eprintln!("milo: could not send event to the UI: {err}");
     }
 }
 

@@ -1,4 +1,4 @@
-//! The global shortcuts: one summons AURION from anywhere, the other is push-to-talk.
+//! The global shortcuts: one summons Milo from anywhere, the other is push-to-talk.
 
 use std::sync::mpsc::Sender;
 use std::sync::Mutex;
@@ -7,9 +7,9 @@ use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 /// Sent to the UI so it can focus the command box. Must match `FOCUS_EVENT` in `ui/src/tauriApi.ts`.
-pub const FOCUS_EVENT: &str = "aurion://focus-input";
+pub const FOCUS_EVENT: &str = "milo://focus-input";
 
-/// Which of AURION's two shortcuts a key belongs to.
+/// Which of Milo's two shortcuts a key belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
     Summon,
@@ -19,13 +19,13 @@ pub enum Role {
 impl Role {
     fn purpose(self) -> &'static str {
         match self {
-            Role::Summon => "to show AURION",
+            Role::Summon => "to show Milo",
             Role::PushToTalk => "for push-to-talk",
         }
     }
 }
 
-/// The shortcuts AURION has actually registered. Either can be missing, for example when
+/// The shortcuts Milo has actually registered. Either can be missing, for example when
 /// another program owned the push-to-talk key at startup.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Registered {
@@ -60,7 +60,7 @@ impl Registered {
     }
 }
 
-/// The shortcuts currently registered by AURION, so a failed replacement can be undone.
+/// The shortcuts currently registered by Milo, so a failed replacement can be undone.
 #[derive(Default)]
 pub struct ActiveShortcut(pub Mutex<Registered>);
 
@@ -221,10 +221,10 @@ fn bind_push_to_talk(app: &AppHandle, shortcut: &str) -> Result<(), String> {
             match app.try_state::<VoiceKeys>() {
                 Some(keys) => {
                     if keys.0.send(key).is_err() {
-                        eprintln!("aurion: the voice thread has stopped; push-to-talk is ignored");
+                        eprintln!("milo: the voice thread has stopped; push-to-talk is ignored");
                     }
                 }
-                None => eprintln!("aurion: push-to-talk pressed before voice was ready"),
+                None => eprintln!("milo: push-to-talk pressed before voice was ready"),
             }
         })
         .map_err(|err| err.to_string())
@@ -245,7 +245,7 @@ fn summon_or_hide(app: &AppHandle) {
     let _ = window.show();
     let _ = window.set_focus();
     if let Err(err) = app.emit(FOCUS_EVENT, ()) {
-        eprintln!("aurion: could not tell the UI to focus its input: {err}");
+        eprintln!("milo: could not tell the UI to focus its input: {err}");
     }
 }
 
@@ -331,7 +331,7 @@ mod tests {
         assert_eq!(registered.push_to_talk.as_deref(), Some(TALK));
         let warning = warning.expect("a warning");
         assert!(
-            warning.starts_with("Could not use Ctrl+Alt+A to show AURION; another program"),
+            warning.starts_with("Could not use Ctrl+Alt+A to show Milo; another program"),
             "{warning}"
         );
     }

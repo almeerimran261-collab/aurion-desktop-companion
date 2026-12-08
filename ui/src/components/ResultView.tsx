@@ -17,7 +17,7 @@ export function ResultView({ result, onClearChat }: Props) {
   if (result.type === "NeedsConfirmation") return null;
   if (result.type === "Answer") {
     // The model's text is untrusted: rendered as text only, and labelled so a claim to have
-    // done something is not taken for AURION's own report.
+    // done something is not taken for Milo's own report.
     return (
       <section className="answer">
         <p className="answer-source">From the cloud model (Groq)</p>

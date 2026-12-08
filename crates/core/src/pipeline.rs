@@ -372,7 +372,7 @@ impl Assistant {
             return;
         }
         if let Err(err) = speaker.speak(&voice::speakable(reply)) {
-            eprintln!("aurion: could not speak the reply: {err}");
+            eprintln!("milo: could not speak the reply: {err}");
         }
     }
 
@@ -437,7 +437,7 @@ impl Assistant {
             decision: decision.map(str::to_string),
         };
         if let Err(err) = self.audit.record(&entry) {
-            eprintln!("aurion: could not write audit log: {err}");
+            eprintln!("milo: could not write audit log: {err}");
         }
     }
 

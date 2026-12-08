@@ -3,4 +3,4 @@
 /**
  * A validated operation that is safe to execute. Produced only by the safety layer.
  */
-export type Action = { "type": "LaunchApp", exe: string, } | { "type": "OpenPath", path: string, } | { "type": "OpenUrl", url: string, } | { "type": "OpenThisPc" };
+export type Action = { "type": "LaunchApp", exe: string, } | { "type": "OpenPath", path: string, } | { "type": "OpenUrl", url: string, } | { "type": "OpenThisPc" } | { "type": "LaunchInstalled", id: string, name: string, target: string | null, };

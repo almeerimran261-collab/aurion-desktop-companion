@@ -1,13 +1,19 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 
-/// What the assistant is allowed to open. Names are lowercase keys.
+use contracts::InstalledApp;
+
+/// What the assistant is allowed to open. Names of `apps` and `sites` are lowercase keys.
 #[derive(Debug, Clone, Default)]
 pub struct SafetyConfig {
     /// App name -> full path of the executable.
     pub apps: HashMap<String, PathBuf>,
     /// Site alias -> full http(s) URL.
     pub sites: HashMap<String, String>,
+    /// Apps Windows lists as installed, tried after `apps` and `sites`. Shared, not copied,
+    /// because the config is cloned for every command.
+    pub installed: Arc<Vec<InstalledApp>>,
 }
 
 impl SafetyConfig {
@@ -34,6 +40,10 @@ impl SafetyConfig {
         .map(|(name, url)| (name.to_string(), url.to_string()))
         .collect();
 
-        Self { apps, sites }
+        Self {
+            apps,
+            sites,
+            installed: Arc::default(),
+        }
     }
 }

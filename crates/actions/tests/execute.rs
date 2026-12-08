@@ -131,3 +131,25 @@ fn permission_denied_is_reported_as_such() {
         other => panic!("expected Failed, got {other:?}"),
     }
 }
+
+#[test]
+fn an_installed_app_is_not_supported_yet_and_nothing_runs() {
+    let os = MockOs::default();
+
+    let result = execute(
+        &Action::LaunchInstalled {
+            id: "Spotify.Id".into(),
+            name: "Spotify".into(),
+            target: Some(PathBuf::from(r"C:\Apps\spotify.exe")),
+        },
+        &os,
+    );
+
+    assert!(os.calls.lock().unwrap().is_empty());
+    assert_eq!(
+        result,
+        ActionResult::Failed {
+            reason: "Couldn't open Spotify: not supported yet".into()
+        }
+    );
+}

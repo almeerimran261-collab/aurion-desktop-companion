@@ -31,6 +31,12 @@ pub fn execute(action: &Action, os: &dyn OsAdapter) -> ActionResult {
             "This PC".to_string(),
             String::new(),
         ),
+        // Placeholder until the adapter can start it.
+        Action::LaunchInstalled { name, .. } => (
+            Err(io::Error::other("not supported yet")),
+            name.clone(),
+            String::new(),
+        ),
     };
 
     match outcome {

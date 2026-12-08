@@ -2,6 +2,7 @@
 //!
 //! This is the only place that creates `Action`s. Nothing here runs a command.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
@@ -9,6 +10,10 @@ use contracts::{Action, Intent};
 use thiserror::Error;
 
 use crate::config::SafetyConfig;
+use crate::words;
+
+/// How many apps an ambiguous name is answered with.
+const MAX_NAMED_MATCHES: usize = 5;
 
 /// "Open file" only opens these plain document, picture, audio and video types.
 ///
@@ -27,6 +32,8 @@ const ALLOWED_FILE_EXTENSIONS: &[&str] = &[
 pub enum SafetyError {
     #[error("I don't know an app called \"{0}\".")]
     UnknownApp(String),
+    #[error("Several apps match: {0}. Say the full name.")]
+    AmbiguousApp(String),
     #[error("I don't know a site called \"{0}\". Try a full address like example.com.")]
     UnknownSite(String),
     #[error("{0}")]
@@ -61,7 +68,47 @@ fn resolve_app(name: &str, cfg: &SafetyConfig) -> Result<Action, SafetyError> {
     if let Some(url) = cfg.sites.get(&key) {
         return Ok(Action::OpenUrl { url: url.clone() });
     }
-    Err(SafetyError::UnknownApp(name.trim().to_string()))
+    resolve_installed(&key, cfg)?.ok_or_else(|| SafetyError::UnknownApp(name.trim().to_string()))
+}
+
+/// The installed app called `key`, or else the only one whose name has every word of `key`.
+/// `key` is lower-case, and is only ever compared with names: the action is built from the
+/// list entry. Two different names are never chosen between.
+fn resolve_installed(key: &str, cfg: &SafetyConfig) -> Result<Option<Action>, SafetyError> {
+    let asked = words(key);
+    // A request with no words would otherwise match every name.
+    if asked.is_empty() {
+        return Ok(None);
+    }
+    // Keyed by lower-case name: sorted, and a name listed twice is one app (the first).
+    let mut matches = BTreeMap::new();
+    for app in cfg.installed.iter() {
+        let name = app.name.to_lowercase();
+        let has = words(&name);
+        if asked.iter().all(|word| has.contains(word)) {
+            matches.entry(name).or_insert(app);
+        }
+    }
+    let found = match matches.get(key) {
+        Some(exact) => *exact,
+        None if matches.len() > 1 => {
+            let names: Vec<&str> = matches
+                .values()
+                .take(MAX_NAMED_MATCHES)
+                .map(|app| app.name.as_str())
+                .collect();
+            return Err(SafetyError::AmbiguousApp(names.join(", ")));
+        }
+        None => match matches.into_values().next() {
+            Some(only) => only,
+            None => return Ok(None),
+        },
+    };
+    Ok(Some(Action::LaunchInstalled {
+        id: found.id.clone(),
+        name: found.name.clone(),
+        target: found.target.clone(),
+    }))
 }
 
 fn resolve_site(target: &str, cfg: &SafetyConfig) -> Result<Action, SafetyError> {

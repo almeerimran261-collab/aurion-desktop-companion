@@ -1,6 +1,6 @@
 //! Shared types between the Milo Rust backend and the TypeScript UI.
 //!
-//! Every type derives `ts_rs::TS`; running `cargo test -p contracts` regenerates
+//! Every type the UI sees derives `ts_rs::TS`; running `cargo test -p contracts` regenerates
 //! the TypeScript definitions into `ui/src/generated/`.
 
 use std::path::PathBuf;
@@ -53,6 +53,24 @@ pub enum Action {
         url: String,
     },
     OpenThisPc,
+    /// An entry of the installed-app list, copied from it.
+    LaunchInstalled {
+        id: String,
+        name: String,
+        #[ts(type = "string | null")]
+        target: Option<PathBuf>,
+    },
+}
+
+/// An app Windows lists as installed. Stays on this PC: the UI never receives the list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstalledApp {
+    /// The name people see.
+    pub name: String,
+    /// What Windows knows the entry by.
+    pub id: String,
+    /// The file the entry starts, when it is known.
+    pub target: Option<PathBuf>,
 }
 
 /// A question the user must answer before a proposed action runs.

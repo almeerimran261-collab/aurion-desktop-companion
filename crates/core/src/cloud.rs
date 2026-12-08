@@ -628,6 +628,12 @@ impl Shown {
                 detail: "not supported yet".into(),
                 name: "This PC".into(),
             },
+            // Placeholder: no installed list is loaded yet, and running it fails.
+            Action::LaunchInstalled { name, .. } => Self {
+                question: "Open this app?",
+                detail: format!("{name}: not supported yet"),
+                name: name.clone(),
+            },
         }
     }
 }

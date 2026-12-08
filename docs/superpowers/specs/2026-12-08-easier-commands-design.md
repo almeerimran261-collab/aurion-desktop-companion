@@ -83,7 +83,7 @@ Records, as today, plus whether an action ran at once or after Yes.
 - `router` recognises drives and This PC.
 - `safety` stays the only maker of `Action`s; it gets the installed-app list as part of its configuration and says whether an action needs confirmation.
 - Listing installed apps is behind a small interface so tests use a fake list.
-- The model's instructions and the cloud privacy notice are updated: both say Milo asks before opening anything.
+- The model's instructions and the cloud privacy notice are updated to the new rule. Before this change both said Milo asks before opening anything; now both say a suggestion that passes the safety check opens at once, and Milo asks first only for system tools and installers.
 - README, architecture notes and the safety notes are updated; they currently promise a Yes for every suggestion.
 
 ## 7. Testing and done

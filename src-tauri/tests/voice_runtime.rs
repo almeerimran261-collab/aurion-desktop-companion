@@ -8,7 +8,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use actions::OsAdapter;
-use contracts::{ActionResult, AssistantEvent, AssistantState};
+use contracts::{ActionResult, AssistantEvent, AssistantState, InstalledApp};
 use llm::testing::{reply, FakeProvider};
 use llm::ReplyKind;
 use milo_app_lib::voice_runtime::VoiceRuntime;
@@ -243,9 +243,9 @@ fn fixture_with(stt: Arc<dyn SttEngine>, os: MockOs, auto_release: Option<Durati
     fixture_built(stt, os, auto_release, None)
 }
 
-/// With cloud use on and a model that suggests opening a website.
+/// With cloud use on and a model that suggests opening a system tool, which needs a Yes.
 fn fixture_suggesting(stt: Arc<dyn SttEngine>) -> Fixture {
-    let provider = FakeProvider::new(vec![Ok(reply(ReplyKind::OpenSite, "github.com"))]);
+    let provider = FakeProvider::new(vec![Ok(reply(ReplyKind::OpenApp, "powershell"))]);
     fixture_built(stt, MockOs::default(), None, Some(provider))
 }
 
@@ -269,8 +269,18 @@ fn fixture_built(
         Box::new(move |event| sink.lock().unwrap().push(event)),
     );
     if let Some(provider) = provider {
-        assistant = assistant.with_cloud(Box::new(provider), KnownFolders::default());
+        assistant = assistant
+            .with_cloud(Box::new(provider), KnownFolders::default())
+            .with_app_lister(Box::new(|| {
+                Ok(vec![InstalledApp {
+                    name: "Windows PowerShell".into(),
+                    id: "powershell-id".into(),
+                    target: None,
+                    has_arguments: false,
+                }])
+            }));
         assistant.set_cloud_enabled(true);
+        assistant.refresh_apps();
     }
     let assistant = Arc::new(assistant);
     let recorder = Arc::new(FakeRecorder::new(canned()));
@@ -870,7 +880,7 @@ fn a_voice_command_that_suggests_something_asks_by_event() {
 
     assert!(matches!(f.assistant.confirm(id), ActionResult::Ok { .. }));
     assert_eq!(f.os.calls().len(), 1);
-    assert!(f.os.calls()[0].starts_with("open_url https://github.com"));
+    assert_eq!(f.os.calls()[0], "launch_installed powershell-id");
 }
 
 #[test]

@@ -50,7 +50,7 @@ For typed and spoken commands, ownership (the generation counter) is checked rig
 - `safety::validate` tries Settings and built-in apps, then sites, then installed apps: the exact name ignoring case, else the only name containing every word asked for. Several names give `SafetyError::AmbiguousApp` (at most five are shown) and nothing runs. The request is only ever compared with names; the action is built from the list entry.
 - Installed-app names are never sent to the model. The audit log records what was opened and, for an ambiguous name, only the number of matches.
 - For typed and spoken text, the router sends a name with a dot and no spaces (such as `paint.net`) to the site check, so it is not matched to an app. A cloud `open_app` suggestion skips the router and can still match such a name.
-- The network-path refusal looks at the path as written. A drive letter mapped to a network share is not recognised as one and may open like a local drive (not tested).
+- The network-path refusal looks at the path as written and again at the resolved path (`fs::canonicalize`, after removing a `\\?\` prefix before a drive letter): anything that still starts with `\\`, such as `\\?\UNC\server\share`, is refused. So a drive letter mapped to a share, or a link to one, is refused too. Tested on the pure path check only, not with a real share.
 
 ## Cloud fallback
 

@@ -211,10 +211,8 @@ fn clean_path(raw: &str) -> Result<PathBuf, SafetyError> {
     if p.is_empty() {
         return Err(SafetyError::BadPath("The path is empty.".into()));
     }
-    if p.starts_with("\\\\") || p.starts_with("//") {
-        return Err(SafetyError::BadPath(
-            "Network (UNC) paths are not allowed.".into(),
-        ));
+    if is_network(p) {
+        return Err(network_path());
     }
     // A colon is only valid as the drive separator (C:). Anything else could be an NTFS stream.
     if p.char_indices().any(|(i, c)| c == ':' && i != 1) {
@@ -256,7 +254,26 @@ fn check_extension(path: &Path) -> Result<(), SafetyError> {
 fn canonicalize_existing(path: &Path) -> Result<PathBuf, SafetyError> {
     let canonical = fs::canonicalize(path)
         .map_err(|_| SafetyError::BadPath(format!("{} does not exist.", path.display())))?;
-    Ok(strip_verbatim_prefix(canonical))
+    local_resolved(canonical)
+}
+
+/// The resolved path without its verbatim prefix, if it is local. Anything still starting
+/// with `\\` (`\\?\UNC\...`, `\\server\share`) is a network path: a mapped network drive or a
+/// link to a share resolves to one even when the path as written looked local.
+fn local_resolved(canonical: PathBuf) -> Result<PathBuf, SafetyError> {
+    let path = strip_verbatim_prefix(canonical);
+    if is_network(&path.to_string_lossy()) {
+        return Err(network_path());
+    }
+    Ok(path)
+}
+
+fn is_network(path: &str) -> bool {
+    path.starts_with("\\\\") || path.starts_with("//")
+}
+
+fn network_path() -> SafetyError {
+    SafetyError::BadPath("Network (UNC) paths are not allowed.".into())
 }
 
 /// `fs::canonicalize` returns `\\?\C:\...` on Windows; turn it back into `C:\...`.
@@ -265,5 +282,48 @@ fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
     match text.strip_prefix(r"\\?\") {
         Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
         _ => path,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn network() -> Result<PathBuf, SafetyError> {
+        Err(SafetyError::BadPath(
+            "Network (UNC) paths are not allowed.".into(),
+        ))
+    }
+
+    #[test]
+    fn a_resolved_network_path_is_refused() {
+        // What a mapped network drive or a link to a share resolves to.
+        for resolved in [
+            r"\\?\UNC\server\share\work",
+            r"\\?\unc\server\share",
+            r"\\server\share\notes.txt",
+            r"\\?\GLOBALROOT\Device\Mup\server\share",
+        ] {
+            assert_eq!(
+                local_resolved(PathBuf::from(resolved)),
+                network(),
+                "{resolved}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_resolved_local_path_keeps_working() {
+        for (resolved, shown) in [
+            (r"\\?\D:\", r"D:\"),
+            (r"\\?\C:\work\notes.txt", r"C:\work\notes.txt"),
+            (r"D:\work", r"D:\work"),
+        ] {
+            assert_eq!(
+                local_resolved(PathBuf::from(resolved)),
+                Ok(PathBuf::from(shown)),
+                "{resolved}"
+            );
+        }
     }
 }

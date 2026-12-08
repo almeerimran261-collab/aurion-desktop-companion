@@ -9,7 +9,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/); versions follow 
 - You can open installed apps by name, without adding them in Settings. A name matching several is answered with up to five of them and nothing opens. Their names are not sent to the cloud model; the audit log records what was opened and, for an ambiguous name, only a count.
 - Drive phrases (`open D drive`, `open the D drive`, `open drive D`, `open D:`, `open D:\`, `open the D: drive`) and `open this pc` / `open my computer` work without the cloud. A bare letter (`open D`) is still an app name. A spoken "open D:" keeps its colon.
 - `open file explorer` and `open explorer` open the installed app File Explorer; `open file <path>` is unchanged.
-- Typed or spoken names with a dot and no spaces, such as `paint.net`, are still treated as web addresses. A drive letter mapped to a network share may open like a local drive (not tested).
+- Typed or spoken names with a dot and no spaces, such as `paint.net`, are still treated as web addresses. A folder or file whose real location is a network share (a mapped network drive, or a link to a share) is refused like a `\\server\share` path.
 - Audit entries for actions run without a question have the decision `auto`.
 - Keyboard shortcuts are unchanged.
 - The project is now called **Milo** (it was AURION). The data folder is now `%APPDATA%\dev.milo.desktop`. On first start Milo copies your settings, audit log and voice files from the old folder and moves your saved Groq key. See "Coming from AURION" in the README.

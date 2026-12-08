@@ -25,10 +25,11 @@ Type a command such as `open github`, `open notepad` or `open folder D:\work`, a
 
 Anything that passes the safety checks **opens at once**: apps, sites, web addresses, folders, drives, This PC and the allowed file types. This is the same for typed commands, spoken commands and [cloud model](#cloud-model-optional) suggestions.
 
-Milo asks **Yes** or **No** first only when an [installed app](#installed-apps) looks like one of these:
+Milo asks **Yes** or **No** first only when it recognises an [installed app](#installed-apps), by its name or by the program file it starts, as one of these:
 
-- a command window, shell or interpreter (Command Prompt, PowerShell, Terminal, WSL and Linux, Git Bash, Python, Node and similar);
-- a system tool (for example Registry Editor, Task Manager, Task Scheduler, Services, Disk Management, Control Panel, management consoles, Run, Remote Desktop), or a shortcut to a script;
+- a command window, shell or interpreter: Command Prompt, PowerShell, Terminal, Git Bash and other "bash" or "shell" entries, WSL, the Linux distributions Ubuntu, Debian, Kali, Fedora, openSUSE, Oracle Linux and Arch Linux, Python and Node;
+- a system tool, such as Registry Editor, Task Manager, Task Scheduler, Services, Disk Management, Control Panel, management consoles, Run or Remote Desktop;
+- a shortcut to a script or similar file (`.bat`, `.cmd`, `.ps1`, `.vbs`, `.js`, `.jse`, `.wsf`, `.wsh`, `.hta`, `.py`, `.pyw`, `.jar`, `.reg`, `.msc`, `.cpl`);
 - an installer or uninstaller.
 
 Apps you added in Settings, and the built-in ones, run at once whatever they are: you chose them.
@@ -36,7 +37,7 @@ Apps you added in Settings, and the built-in ones, run at once whatever they are
 **Know the risks:**
 
 - A misheard, mistyped or wrongly guessed request opens immediately. With the cloud model on, that includes a web address, folder or file of an allowed type that the model chose.
-- The ask-first list is a block list and **cannot be complete**. It goes by the app's name and, when Windows gives it, the name of the program file. The name rules are English only, and Store apps give no program file, so on a Windows in another language some tools may open without asking.
+- The ask-first list is a block list and **cannot be complete**. It is recognition by name or program file only, so some tools may open without asking on any Windows (for example a Linux distribution or interpreter not named above). The name rules are English only and Store apps give no program file, so this is more likely on a Windows in another language.
 - A launch that is already starting **cannot be cancelled**. Once Milo has begun on a typed or spoken command that needs no question, `Esc` or **Cancel** does not stop it opening; it only stops the result being shown. A cloud suggestion is dropped if you cancel before Milo starts opening it.
 - Windows still shows its own permission prompt for anything that needs administrator rights. Milo cannot answer it.
 
@@ -66,7 +67,7 @@ If the window is hidden or minimized when the question is due, it is dropped wit
 
 Names Milo reads differently:
 
-- A name with a dot and no spaces, such as `paint.net`, is treated as a **web address**, so `open paint.net` opens the website, not the app.
+- A typed or spoken name with a dot and no spaces, such as `paint.net`, is treated as a **web address**, so `open paint.net` opens the website, not the app. (An app suggested by the cloud model is still looked up by name.)
 - `open file ...` and `open folder ...` are file and folder commands. For an app whose name starts with one of those words, use `launch`: `launch file explorer`.
 
 ## Voice
@@ -108,7 +109,7 @@ Anything it doesn't understand, or that fails the safety checks, is reported as 
 
 ## Cloud model (optional)
 
-With this on, a sentence the built-in commands can't handle is sent to [Groq](https://groq.com), which either answers it in words or suggests **one** thing to open, which then [opens at once](#suggestions) unless it is a system tool or installer. It is off by default, and the built-in commands work the same without it, with no internet and no key.
+With this on, a sentence the built-in commands can't handle is sent to [Groq](https://groq.com), which either answers it in words or suggests **one** thing to open, which then [opens at once](#suggestions) unless Milo [recognises it](#what-runs-at-once-and-what-asks) as a system tool, command window or installer. It is off by default, and the built-in commands work the same without it, with no internet and no key.
 
 ### Setup
 
@@ -146,7 +147,7 @@ Nothing else is added: no audio, file contents, screen, clipboard, user name, au
 
 A suggestion can be to open an app (one of yours, or an installed app, which Milo looks up on your computer), a site name or http(s) address, a folder, or a file (the same file types as `open file`). It can name something inside Desktop, Documents, Downloads, Pictures, Music or Videos, which Milo turns into the real location on your computer. Milo does not search for files: a name that does not exist is reported as not found.
 
-Each suggestion passes the same safety check as a typed command. If it passes, it **opens at once**, and the result says what was opened, followed by "(suggested by Groq)". The model can guess wrong, and you see what it chose only after it has opened. A system tool or installer is [asked about](#the-question) instead, exactly as when you type it. A suggestion containing hidden or direction-changing characters is refused.
+Each suggestion passes the same safety check as a typed command. If it passes, it **opens at once**, and the result says what was opened, followed by "(suggested by Groq)". The model can guess wrong, and you see what it chose only after it has opened. An installed app Milo [recognises](#what-runs-at-once-and-what-asks) as a system tool, command window or installer is [asked about](#the-question) instead, exactly as when you type it. A suggestion containing hidden or direction-changing characters is refused.
 
 A suggestion is not opened if, by the time the reply arrives, you cancelled the request, turned cloud use off, or hid or minimized the window.
 

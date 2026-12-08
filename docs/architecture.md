@@ -34,7 +34,12 @@ Rust is the source of truth. `cargo test -p contracts` regenerates the TypeScrip
 
 `text → router::parse → Intent → safety::validate → Action → actions::execute → ActionResult`, with every step reported through `AssistantEvent`s and recorded in the audit log.
 
-A validated action runs at once. The one exception: when `safety::needs_confirmation` is true, the pipeline goes to `Confirming` and asks first, whether the request was typed, spoken or suggested by the model. Only `LaunchInstalled` can need it: command windows, shells and interpreters, system tools, installers and uninstallers. It is a block list over the entry's name (English words) and the file name of its target, so it cannot be complete. Apps from Settings and the built-ins never ask.
+A validated action runs at once. The one exception: when `safety::needs_confirmation` is true, the pipeline goes to `Confirming` and asks first, whether the request was typed, spoken or suggested by the model. Only `LaunchInstalled` can need it, and only when `safety::confirm` recognises the entry:
+
+- by name (English words): command windows and anything called "shell" or "bash", WSL, the Linux distributions Ubuntu, Debian, Kali, Fedora, openSUSE, Oracle Linux and Arch Linux, Python, Node, a fixed list of system tools, and install, setup and uninstall words;
+- by the file name of its target, or of an id that is a path: a fixed list of shells, interpreters and system programs, `explorer.exe` with arguments, names containing "unins", "install" or "setup", and the extensions `.msc`, `.cpl`, `.bat`, `.cmd`, `.ps1`, `.vbs`, `.reg`, `.hta`, `.js`, `.jse`, `.wsf`, `.wsh`, `.py`, `.pyw`, `.jar`.
+
+It is a block list and cannot be complete: some tools may open without asking on any Windows, more so in other languages. Apps from Settings and the built-ins never ask.
 
 For typed and spoken commands there is no ownership check between starting the command and `actions::execute`, so a cancel in that time does not stop the launch.
 
@@ -44,7 +49,7 @@ For typed and spoken commands there is no ownership check between starting the c
 - `core` is given it with `Assistant::with_app_lister` and keeps the list in memory beside the Settings config. `src-tauri` calls `refresh_apps` on its own thread at start-up (never the UI thread); a typed or spoken app name found nowhere reads it once more before anything else, the cloud included. No lock is held while it is read; a failed reading keeps the older list.
 - `safety::validate` tries Settings and built-in apps, then sites, then installed apps: the exact name ignoring case, else the only name containing every word asked for. Several names give `SafetyError::AmbiguousApp` (at most five are shown) and nothing runs. The request is only ever compared with names; the action is built from the list entry.
 - Installed-app names are never sent to the model. The audit log records what was opened and, for an ambiguous name, only the number of matches.
-- The router sends a name with a dot and no spaces (such as `paint.net`) to the site check, so it is never matched to an app.
+- For typed and spoken text, the router sends a name with a dot and no spaces (such as `paint.net`) to the site check, so it is not matched to an app. A cloud `open_app` suggestion skips the router and can still match such a name.
 - The network-path refusal looks at the path as written. A drive letter mapped to a network share is not recognised as one and may open like a local drive (not tested).
 
 ## Cloud fallback

@@ -27,6 +27,8 @@ const NAME_PHRASES: &[&str] = &[
     "control panel",
     "quick assist",
     "remote desktop",
+    "oracle linux",
+    "arch linux",
 ];
 
 /// A name that is exactly one of these needs a Yes.
@@ -47,6 +49,10 @@ const NAME_WORDS: &[&str] = &[
     "ubuntu",
     "debian",
     "kali",
+    "fedora",
+    "opensuse",
+    "python",
+    "node",
 ];
 
 /// Programs (shells, interpreters, system tools) that need a Yes whatever the entry is called.
@@ -108,7 +114,10 @@ const TARGET_FILES: &[&str] = &[
 const TARGET_FILES_WITH_ARGUMENTS: &[&str] = &["explorer.exe"];
 
 /// Consoles, control panel items and scripts.
-const TARGET_EXTENSIONS: &[&str] = &["msc", "cpl", "bat", "cmd", "ps1", "vbs", "reg", "hta"];
+const TARGET_EXTENSIONS: &[&str] = &[
+    "msc", "cpl", "bat", "cmd", "ps1", "vbs", "reg", "hta", "js", "jse", "wsf", "wsh", "py", "pyw",
+    "jar",
+];
 
 /// A target file name containing one of these is an installer or uninstaller
 /// ("unins000.exe", "FooSetup.exe").

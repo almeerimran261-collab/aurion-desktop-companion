@@ -93,7 +93,7 @@ Reply with `kind` and `value`.
 - `open_site`: `value` is one of the site names listed below, or an http(s) address.
 - `open_folder` and `open_file`: `value` is a folder or file path. It may be written as Desktop|Documents|Downloads|Pictures|Music|Videos, optionally followed by `\` and a relative path, or as a full path.
 Use an `open_*` kind only when the user asks to open something.
-Never claim to have done anything: Milo checks your suggestion and then opens it itself, or asks the user first for system tools.
+Never claim to have done anything: Milo checks your suggestion and then opens it itself; it may ask the user first for system tools and installers.
 When unsure, use `answer` and ask.
 A line such as [outcome: shown] after an earlier reply is a note from Milo about what happened; do not write it yourself.
 

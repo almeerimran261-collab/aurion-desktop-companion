@@ -497,3 +497,37 @@ fn control_panel_quick_assist_and_remote_desktop_by_name_need_a_yes() {
     }
     assert!(!needs_confirmation(&installed("Settings", None)));
 }
+
+#[test]
+fn interpreters_and_linux_distributions_without_a_target_need_a_yes() {
+    for name in [
+        "Python 3.12",
+        "Node.js",
+        "Fedora Linux",
+        "openSUSE Tumbleweed",
+        "Oracle Linux 9",
+        "Arch Linux",
+    ] {
+        let id = "Contoso.App_8wekyb3d8bbwe!App";
+        assert!(needs_confirmation(&entry(name, id, None)), "{name}");
+    }
+}
+
+#[test]
+fn shortcuts_to_scripts_need_a_yes() {
+    for file in [
+        "x.js", "x.jse", "x.wsf", "x.wsh", "x.py", "x.pyw", "x.jar", "X.JS",
+    ] {
+        let target = format!(r"C:\Tools\{file}");
+        assert!(
+            needs_confirmation(&installed("Friendly Name", Some(&target))),
+            "{file}"
+        );
+        // A path-like id is judged the same way when the target could not be read.
+        let id = format!(r"{{6D809377-6AF0-444B-8957-A3773F02200E}}\{file}");
+        assert!(
+            needs_confirmation(&entry("Friendly Name", &id, None)),
+            "{id}"
+        );
+    }
+}

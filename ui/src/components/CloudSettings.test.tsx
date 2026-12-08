@@ -60,7 +60,7 @@ describe("CloudSettings", () => {
 
     expect(box).not.toBeChecked();
     expect(box).toHaveAccessibleDescription(
-      "When on, sentences Milo doesn't understand are sent to Groq, with your last few exchanges and the names of the built-in apps and sites and those added here (not your installed apps). No audio or file contents are sent. Your sentence is sent exactly as written. What Groq suggests opens at once, even if it guessed wrong; Milo asks first only for installed system tools, command windows and installers.",
+      "When on, sentences Milo doesn't understand are sent to Groq, with your last few exchanges and the names of the built-in apps and sites and those added here (not your installed apps). No audio or file contents are sent. Your sentence is sent exactly as written. What Groq suggests opens at once, even if it guessed wrong; Milo asks first only for installed apps it recognises as system tools, command windows or installers.",
     );
     await userEvent.click(box);
     expect(onChange).toHaveBeenCalledExactlyOnceWith(true);

@@ -53,6 +53,10 @@ fn instructions_allow_any_app_and_no_longer_promise_a_question() {
         "{system}"
     );
     assert!(!system.contains("asks the user before"), "{system}");
+    assert!(
+        system.contains("may ask the user first for system tools and installers"),
+        "{system}"
+    );
 }
 
 #[test]

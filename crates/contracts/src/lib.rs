@@ -17,6 +17,8 @@ pub enum AssistantState {
     Listening,
     Processing,
     Speaking,
+    /// Waiting for the user to approve or refuse a proposed action.
+    Confirming,
     Error,
 }
 
@@ -51,13 +53,33 @@ pub enum Action {
     },
 }
 
+/// A question the user must answer before a proposed action runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Confirmation {
+    /// Identifies the pending request, so a late answer cannot approve a newer one.
+    pub id: u32,
+    pub question: String,
+    pub detail: String,
+}
+
 /// The honest outcome of an action.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "type")]
 #[ts(export)]
 pub enum ActionResult {
-    Ok { message: String },
-    Failed { reason: String },
+    Ok {
+        message: String,
+    },
+    Failed {
+        reason: String,
+    },
+    /// A spoken or written answer; nothing was opened.
+    Answer {
+        text: String,
+    },
+    /// Nothing has run yet: the user has to confirm first.
+    NeedsConfirmation,
 }
 
 /// Events the backend sends to the UI.
@@ -68,6 +90,7 @@ pub enum AssistantEvent {
     StateChanged { state: AssistantState },
     CommandReceived { text: String },
     Finished { result: ActionResult },
+    ConfirmRequested { confirmation: Confirmation },
 }
 
 /// Shortcut used when the user has not chosen one (not Ctrl+Alt+Space, which the Claude
@@ -104,6 +127,8 @@ pub struct UserSettings {
     pub push_to_talk: String,
     pub speak_replies: bool,
     pub start_with_windows: bool,
+    /// Whether commands may be sent to a cloud language model. Off unless the user turns it on.
+    pub cloud_enabled: bool,
 }
 
 impl Default for UserSettings {
@@ -115,6 +140,7 @@ impl Default for UserSettings {
             push_to_talk: DEFAULT_PUSH_TO_TALK.to_string(),
             speak_replies: true,
             start_with_windows: false,
+            cloud_enabled: false,
         }
     }
 }

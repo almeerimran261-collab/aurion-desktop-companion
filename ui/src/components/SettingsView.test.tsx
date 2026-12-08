@@ -11,12 +11,15 @@ const api = vi.hoisted(() => ({
 vi.mock("../tauriApi", () => ({
   getSettings: api.getSettings,
   saveSettings: api.saveSettings,
+  hasApiKey: vi.fn(async () => false),
+  setApiKey: vi.fn(),
+  deleteApiKey: vi.fn(),
 }));
 
 import { SettingsView } from "./SettingsView";
 
 const base: SettingsSnapshot = {
-  settings: { shortcut: "Ctrl+Alt+A", apps: [], sites: [], push_to_talk: "Ctrl+Alt+V", speak_replies: true, start_with_windows: false },
+  settings: { shortcut: "Ctrl+Alt+A", apps: [], sites: [], push_to_talk: "Ctrl+Alt+V", speak_replies: true, start_with_windows: false, cloud_enabled: false },
   warning: null,
 };
 
@@ -39,6 +42,7 @@ describe("SettingsView", () => {
         push_to_talk: "Ctrl+Alt+V",
         speak_replies: true,
         start_with_windows: false,
+        cloud_enabled: false,
       },
       warning: null,
     });
@@ -69,6 +73,7 @@ describe("SettingsView", () => {
         push_to_talk: "Ctrl+Alt+V",
         speak_replies: true,
         start_with_windows: false,
+        cloud_enabled: false,
       }),
     );
   });
@@ -85,6 +90,7 @@ describe("SettingsView", () => {
         push_to_talk: "Ctrl+Alt+V",
         speak_replies: true,
         start_with_windows: false,
+        cloud_enabled: false,
       },
       warning: null,
     });
@@ -102,6 +108,7 @@ describe("SettingsView", () => {
         push_to_talk: "Ctrl+Alt+V",
         speak_replies: true,
         start_with_windows: false,
+        cloud_enabled: false,
       }),
     );
   });
@@ -180,6 +187,7 @@ describe("SettingsView", () => {
         push_to_talk: "Ctrl+Alt+V",
         speak_replies: false,
         start_with_windows: true,
+        cloud_enabled: false,
       }),
     );
   });
@@ -201,8 +209,59 @@ describe("SettingsView", () => {
         push_to_talk: "Ctrl+Alt+B",
         speak_replies: true,
         start_with_windows: false,
+        cloud_enabled: false,
       }),
     );
+  });
+
+  it("the cloud switch is off by default and is saved with the settings", async () => {
+    loaded(base);
+    render(<SettingsView onClose={vi.fn()} />);
+    const cloud = await screen.findByLabelText("Use cloud model (Groq)");
+    expect(cloud).not.toBeChecked();
+
+    await userEvent.click(cloud);
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(api.saveSettings).toHaveBeenCalledExactlyOnceWith({
+        ...base.settings,
+        cloud_enabled: true,
+      }),
+    );
+  });
+
+  it("says to click Save until the cloud switch is saved", async () => {
+    loaded(base);
+    render(<SettingsView onClose={vi.fn()} />);
+    const cloud = await screen.findByLabelText("Use cloud model (Groq)");
+    expect(screen.queryByText("Click Save to apply.")).not.toBeInTheDocument();
+
+    await userEvent.click(cloud);
+    expect(screen.getByText("Click Save to apply.")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(screen.queryByText("Click Save to apply.")).not.toBeInTheDocument(),
+    );
+  });
+
+  it("a failed save still turns cloud use off, but not on", async () => {
+    loaded({ ...base, settings: { ...base.settings, cloud_enabled: true } });
+    api.saveSettings.mockRejectedValue("Could not save.");
+    render(<SettingsView onClose={vi.fn()} />);
+    const cloud = await screen.findByLabelText("Use cloud model (Groq)");
+
+    await userEvent.click(cloud);
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not save.");
+    expect(screen.queryByText("Click Save to apply.")).not.toBeInTheDocument();
+
+    await userEvent.click(cloud);
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.saveSettings).toHaveBeenCalledTimes(2));
+    expect(screen.getByText("Click Save to apply.")).toBeInTheDocument();
   });
 
   it("Back calls onClose", async () => {

@@ -7,6 +7,16 @@ use std::path::PathBuf;
 use contracts::{ActionResult, Intent};
 use serde::Serialize;
 
+/// Where a command's intent came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Source {
+    /// The built-in rules.
+    Rules,
+    /// The cloud model.
+    Cloud,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct AuditEntry {
     /// Unix epoch milliseconds, as a string.
@@ -15,6 +25,9 @@ pub struct AuditEntry {
     pub input: String,
     pub intent: Intent,
     pub outcome: ActionResult,
+    pub source: Source,
+    /// For a suggestion, what became of it, such as "declined".
+    pub decision: Option<String>,
 }
 
 #[derive(Debug, Clone)]

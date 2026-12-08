@@ -1,12 +1,14 @@
 import type { UserSettings } from "../generated/UserSettings";
 import { useSettings } from "../hooks/useSettings";
+import { CloudSettings } from "./CloudSettings";
 
 interface Props {
   onClose: () => void;
+  onChatCleared?: () => void;
 }
 
-export function SettingsView({ onClose }: Props) {
-  const { settings, warning, error, saving, update, save } = useSettings();
+export function SettingsView({ onClose, onChatCleared }: Props) {
+  const { settings, savedCloud, warning, error, saving, update, save } = useSettings();
 
   if (!settings) {
     return (
@@ -131,6 +133,13 @@ export function SettingsView({ onClose }: Props) {
       >
         Add site
       </button>
+
+      <CloudSettings
+        enabled={settings.cloud_enabled}
+        savedEnabled={savedCloud ?? settings.cloud_enabled}
+        onChange={(cloud_enabled) => edit({ cloud_enabled })}
+        onChatCleared={onChatCleared}
+      />
 
       {error && <p role="alert" className="result result-failed">{error}</p>}
       <div className="row">

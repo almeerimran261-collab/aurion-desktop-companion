@@ -10,41 +10,75 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, RwLock};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use actions::OsAdapter;
 use contracts::{ActionResult, AssistantEvent, AssistantState, Intent};
-use safety::{AuditEntry, AuditLog, SafetyConfig};
+use safety::{AuditEntry, AuditLog, SafetyConfig, Source};
 use voice::TtsEngine;
 
+use crate::cloud::{Cloud, Pending, CONFIRM_TIMEOUT};
+use crate::fallback::is_lone_reply;
 use crate::state::{StateInput, StateMachine, TransitionError};
 
 const AUDIT_INPUT_MAX_CHARS: usize = 1000;
 const BUSY_MESSAGE: &str = "I'm busy with another command. Try again in a moment.";
 const NOT_LISTENING_MESSAGE: &str = "I'm not listening. Hold the talk key and try again.";
-const NOT_UNDERSTOOD_MESSAGE: &str = "I didn't understand that. Try \"open notepad\", \"open folder D:\\work\" or \"go to github.com\".";
+/// A typed "yes" or "no" that dropped an open question: only the buttons answer one.
+const USE_BUTTONS_MESSAGE: &str =
+    "I dropped the question, so nothing was opened. Ask again, then use the Yes or No buttons.";
+pub(crate) const NOT_UNDERSTOOD_MESSAGE: &str = "I didn't understand that. Try \"open notepad\", \"open folder D:\\work\" or \"go to github.com\".";
 
 pub type EventSink = Box<dyn Fn(AssistantEvent) + Send + Sync>;
 
 /// The state machine plus a generation counter. `cancel` bumps the generation, so a command
 /// that was cancelled while it ran can never change the state of (or emit a result for) a
 /// command started after the cancel.
-struct Inner {
-    machine: StateMachine,
-    generation: u64,
+///
+/// `pending` is the open question while (and only while) the state is `Confirming`: every
+/// way out of `Confirming` takes it under the same lock. Settling a question (Yes, No, a
+/// drop) does not bump the generation, so once the suggesting command has asked, it must
+/// make no further `transition_if_owner` call: it would still look like the owner.
+pub(crate) struct Inner {
+    pub(crate) machine: StateMachine,
+    pub(crate) generation: u64,
+    pub(crate) pending: Option<Pending>,
+    /// The id the next question gets. Ids only ever increase.
+    pub(crate) next_id: u32,
+}
+
+impl Inner {
+    /// Take the open question if `id` is `None` or names it. The state is left alone.
+    pub(crate) fn take_pending(&mut self, id: Option<u32>) -> Option<Pending> {
+        match (&self.pending, id) {
+            (Some(pending), Some(id)) if pending.id != id => None,
+            _ => self.pending.take(),
+        }
+    }
+
+    /// Drop the open question, if any, and leave `Confirming` for `Idle`.
+    pub(crate) fn drop_question(&mut self) -> Option<(Pending, Change)> {
+        let pending = self.take_pending(None)?;
+        let change = step(&mut self.machine, StateInput::Cancel).ok()?;
+        Some((pending, change))
+    }
 }
 
 pub struct Assistant {
     inner: Mutex<Inner>,
     config: RwLock<SafetyConfig>,
-    os: Box<dyn OsAdapter + Send + Sync>,
+    pub(crate) os: Box<dyn OsAdapter + Send + Sync>,
     audit: AuditLog,
-    emit: EventSink,
+    pub(crate) emit: EventSink,
     speaker: Option<Box<dyn TtsEngine>>,
     speak_replies: AtomicBool,
+    pub(crate) cloud: Option<Cloud>,
+    /// Whether the window can be seen. Never called with a lock held.
+    pub(crate) window_visible: Box<dyn Fn() -> bool + Send + Sync>,
+    pub(crate) confirm_timeout: Duration,
 }
 
-struct Change {
+pub(crate) struct Change {
     from: AssistantState,
     to: AssistantState,
 }
@@ -60,6 +94,8 @@ impl Assistant {
             inner: Mutex::new(Inner {
                 machine: StateMachine::new(),
                 generation: 0,
+                pending: None,
+                next_id: 1,
             }),
             config: RwLock::new(config),
             os,
@@ -67,6 +103,9 @@ impl Assistant {
             emit,
             speaker: None,
             speak_replies: AtomicBool::new(true),
+            cloud: None,
+            window_visible: Box::new(|| true),
+            confirm_timeout: CONFIRM_TIMEOUT,
         }
     }
 
@@ -94,31 +133,60 @@ impl Assistant {
         self.lock().machine.state()
     }
 
-    /// Run one typed command to completion and report exactly what happened.
+    /// Run one typed command to completion and report exactly what happened. An open
+    /// question is dropped first, so the new command never runs from `Confirming`.
     pub fn submit(&self, text: &str) -> ActionResult {
-        // Recover from a previous failure; harmless (and ignored) in any other state.
-        if let Ok(change) = self.try_transition(StateInput::Reset) {
+        let (changes, dropped, began) = {
+            let mut inner = self.lock();
+            let mut changes = Vec::new();
+            // Recover from a previous failure; harmless (and ignored) in any other state.
+            if let Ok(change) = step(&mut inner.machine, StateInput::Reset) {
+                changes.push(change);
+            }
+            let dropped = inner.drop_question().map(|(pending, change)| {
+                changes.push(change);
+                pending
+            });
+            (changes, dropped, begin(&mut inner))
+        };
+        let dropped_question = dropped.is_some();
+        if let Some(pending) = dropped {
+            self.stop_speech();
+            self.settle_dropped(pending);
+        }
+        for change in changes {
             self.emit_change(change);
         }
 
-        match self.begin() {
-            Ok((began, generation)) => self.process(text, began, generation, false),
+        match began {
+            Ok((began, generation)) => {
+                self.process(text, began, generation, false, dropped_question)
+            }
             Err(_) => self.reject(text, BUSY_MESSAGE),
         }
     }
 
     /// Push-to-talk was pressed. `Idle` or `Error` becomes `Listening`; a repeated press
     /// while already `Listening` (key auto-repeat) changes nothing. A press while `Speaking`
-    /// stops the speech, disowns that command and listens. Refused while `Processing`.
+    /// stops the speech, disowns that command and listens. A press while `Confirming` drops
+    /// the question (nothing runs) and listens. Refused while `Processing`.
     pub fn start_listening(&self) -> Result<(), String> {
         let busy = || BUSY_MESSAGE.to_string();
-        let (changes, interrupted_speech) = {
+        let (changes, interrupted_speech, dropped) = {
             let mut inner = self.lock();
             let mut changes = Vec::new();
             let mut interrupted_speech = false;
+            let mut dropped = None;
             match inner.machine.state() {
                 AssistantState::Listening => return Ok(()),
                 AssistantState::Processing => return Err(busy()),
+                AssistantState::Confirming => {
+                    let (pending, change) = inner.drop_question().ok_or_else(busy)?;
+                    changes.push(change);
+                    dropped = Some(pending);
+                    // The question may still be being read aloud.
+                    interrupted_speech = true;
+                }
                 AssistantState::Speaking => {
                     // Bump the generation before stopping the speaker (see `cancel`).
                     inner.generation += 1;
@@ -131,10 +199,13 @@ impl Assistant {
                 AssistantState::Idle => {}
             }
             changes.push(step(&mut inner.machine, StateInput::StartListening).map_err(|_| busy())?);
-            (changes, interrupted_speech)
+            (changes, interrupted_speech, dropped)
         };
         if interrupted_speech {
             self.stop_speech();
+        }
+        if let Some(pending) = dropped {
+            self.settle_dropped(pending);
         }
         for change in changes {
             self.emit_change(change);
@@ -146,9 +217,12 @@ impl Assistant {
     /// is exactly the transcript), but it only runs from `Listening`: if listening was
     /// cancelled or ended meanwhile nothing is run. When spoken replies are on, the reply is read
     /// aloud before the command finishes.
+    ///
+    /// While `Confirming` the transcript is refused as not listening and the question stays
+    /// open: speech can never answer a question, and listening again would have dropped it.
     pub fn submit_voice(&self, text: &str) -> ActionResult {
         match self.begin_from_listening() {
-            Ok((began, generation)) => self.process(text, began, generation, true),
+            Ok((began, generation)) => self.process(text, began, generation, true, false),
             Err(AssistantState::Processing | AssistantState::Speaking) => {
                 self.reject(text, BUSY_MESSAGE)
             }
@@ -185,34 +259,74 @@ impl Assistant {
     /// state when already Idle. A command already running is disowned: it may still
     /// finish, but it can no longer affect the state, speak, or emit a result.
     pub fn cancel(&self) {
-        let change = {
+        let (change, dropped) = {
             let mut inner = self.lock();
             inner.generation += 1;
-            step(&mut inner.machine, StateInput::Cancel).ok()
+            let dropped = inner.take_pending(None);
+            (step(&mut inner.machine, StateInput::Cancel).ok(), dropped)
         };
         // The generation is bumped first: a speaker does not remember a stop issued before
         // `speak` is entered, so a command about to speak must see it is no longer the owner.
         self.stop_speech();
+        if let Some(pending) = dropped {
+            self.settle_dropped(pending);
+        }
         if let Some(change) = change {
             self.emit_change(change);
         }
     }
 
     /// The shared tail of `submit` and `submit_voice`, once the command owns the state.
-    fn process(&self, text: &str, began: Change, generation: u64, voice: bool) -> ActionResult {
+    /// `dropped_question`: starting this command dropped an open question.
+    fn process(
+        &self,
+        text: &str,
+        began: Change,
+        generation: u64,
+        voice: bool,
+        dropped_question: bool,
+    ) -> ActionResult {
         (self.emit)(AssistantEvent::CommandReceived {
             text: text.to_string(),
         });
         self.emit_change(began);
 
         let intent = router::parse(text);
-        let result = self.run(&intent);
+        // A typed "yes" does not answer the question it dropped, and is never sent.
+        if dropped_question && is_lone_reply(text) {
+            let result = ActionResult::Failed {
+                reason: USE_BUTTONS_MESSAGE.into(),
+            };
+            self.record_audit(text, &intent, &result);
+            return self.finish(generation, &intent, result, voice);
+        }
+        let result = match self.model_for(&intent) {
+            Some(Ok(model)) => return self.ask_model(model, text, &intent, generation, voice),
+            // The model would have been asked, but no usable key is saved: nothing is sent.
+            Some(Err(reason)) => ActionResult::Failed { reason },
+            None => self.run(&intent),
+        };
         self.record_audit(text, &intent, &result);
+        self.finish(generation, &intent, result, voice)
+    }
 
-        let input = match (&intent, &result) {
+    /// Speak the reply to a voice command, then move the state on and announce the result.
+    pub(crate) fn finish(
+        &self,
+        generation: u64,
+        intent: &Intent,
+        result: ActionResult,
+        voice: bool,
+    ) -> ActionResult {
+        let input = match (intent, &result) {
             (Intent::Cancel, _) => StateInput::Cancel,
-            (_, ActionResult::Ok { .. }) => StateInput::ActionSucceeded,
-            (_, ActionResult::Failed { .. }) => StateInput::ActionFailed,
+            (_, ActionResult::Ok { .. } | ActionResult::Answer { .. }) => {
+                StateInput::ActionSucceeded
+            }
+            // `run` never returns `NeedsConfirmation`; if it did, nothing ran, so not success.
+            (_, ActionResult::Failed { .. } | ActionResult::NeedsConfirmation) => {
+                StateInput::ActionFailed
+            }
         };
         if voice && input != StateInput::Cancel {
             self.speak_reply(generation, &result);
@@ -228,13 +342,24 @@ impl Assistant {
         result
     }
 
+    /// The speaker, if one exists and spoken replies are on.
+    pub(crate) fn voice_out(&self) -> Option<&dyn TtsEngine> {
+        if !self.speak_replies.load(Ordering::SeqCst) {
+            return None;
+        }
+        self.speaker.as_deref()
+    }
+
     /// Read the reply aloud if spoken replies are on, a speaker exists and the command still
     /// owns the state. No lock is held while speaking. Speech errors never change the result.
     fn speak_reply(&self, generation: u64, result: &ActionResult) {
-        if !self.speak_replies.load(Ordering::SeqCst) {
-            return;
-        }
-        let Some(speaker) = self.speaker.as_deref() else {
+        let reply = match result {
+            ActionResult::Ok { message } => message,
+            ActionResult::Failed { reason } => reason,
+            ActionResult::Answer { text } => text,
+            ActionResult::NeedsConfirmation => return,
+        };
+        let Some(speaker) = self.voice_out() else {
             return;
         };
         let Some(change) = self.transition_if_owner(generation, StateInput::ResponseReady) else {
@@ -246,16 +371,12 @@ impl Assistant {
         if !self.owns(generation) {
             return;
         }
-        let reply = match result {
-            ActionResult::Ok { message } => message,
-            ActionResult::Failed { reason } => reason,
-        };
         if let Err(err) = speaker.speak(&voice::speakable(reply)) {
             eprintln!("aurion: could not speak the reply: {err}");
         }
     }
 
-    fn stop_speech(&self) {
+    pub(crate) fn stop_speech(&self) {
         if let Some(speaker) = &self.speaker {
             speaker.stop();
         }
@@ -270,7 +391,7 @@ impl Assistant {
         rejected
     }
 
-    fn current_config(&self) -> SafetyConfig {
+    pub(crate) fn current_config(&self) -> SafetyConfig {
         self.config
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -296,34 +417,28 @@ impl Assistant {
 
     /// An audit failure is reported on stderr but never hides the action's own result.
     fn record_audit(&self, text: &str, intent: &Intent, result: &ActionResult) {
+        self.record_audit_from(text, intent, result, Source::Rules, None);
+    }
+
+    pub(crate) fn record_audit_from(
+        &self,
+        text: &str,
+        intent: &Intent,
+        outcome: &ActionResult,
+        source: Source,
+        decision: Option<&str>,
+    ) {
         let entry = AuditEntry {
             timestamp: epoch_millis(),
             input: text.chars().take(AUDIT_INPUT_MAX_CHARS).collect(),
             intent: intent.clone(),
-            outcome: result.clone(),
+            outcome: outcome.clone(),
+            source,
+            decision: decision.map(str::to_string),
         };
         if let Err(err) = self.audit.record(&entry) {
             eprintln!("aurion: could not write audit log: {err}");
         }
-    }
-
-    fn try_transition(&self, input: StateInput) -> Result<Change, TransitionError> {
-        step(&mut self.lock().machine, input)
-    }
-
-    /// Start a command and return the generation that owns it.
-    fn begin(&self) -> Result<(Change, u64), TransitionError> {
-        let mut inner = self.lock();
-        // A typed command never runs over an open microphone: the listen belongs to the
-        // voice command (or its cancel). Voice commands use `begin_from_listening`.
-        if inner.machine.state() == AssistantState::Listening {
-            return Err(TransitionError {
-                state: AssistantState::Listening,
-                input: StateInput::BeginProcessing,
-            });
-        }
-        let change = step(&mut inner.machine, StateInput::BeginProcessing)?;
-        Ok((change, inner.generation))
     }
 
     /// Start a voice command; only allowed from `Listening`. On refusal, the current state.
@@ -338,7 +453,7 @@ impl Assistant {
     }
 
     /// Move a command along, but only if it still owns the state (it was not cancelled).
-    fn transition_if_owner(&self, generation: u64, input: StateInput) -> Option<Change> {
+    pub(crate) fn transition_if_owner(&self, generation: u64, input: StateInput) -> Option<Change> {
         let mut inner = self.lock();
         if inner.generation != generation {
             return None;
@@ -346,22 +461,44 @@ impl Assistant {
         step(&mut inner.machine, input).ok()
     }
 
-    fn owns(&self, generation: u64) -> bool {
+    pub(crate) fn owns(&self, generation: u64) -> bool {
         self.lock().generation == generation
     }
 
-    fn emit_change(&self, change: Change) {
+    pub(crate) fn emit_change(&self, change: Change) {
         if change.from != change.to {
             (self.emit)(AssistantEvent::StateChanged { state: change.to });
         }
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
+    pub(crate) fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 
-fn step(machine: &mut StateMachine, input: StateInput) -> Result<Change, TransitionError> {
+/// Start a typed command and return the generation that owns it.
+fn begin(inner: &mut Inner) -> Result<(Change, u64), TransitionError> {
+    // A typed command never runs over an open microphone: the listen belongs to the
+    // voice command (or its cancel). Voice commands use `begin_from_listening`. Nor does it
+    // run over an open question: the caller drops that first.
+    let state = inner.machine.state();
+    if matches!(
+        state,
+        AssistantState::Listening | AssistantState::Confirming
+    ) {
+        return Err(TransitionError {
+            state,
+            input: StateInput::BeginProcessing,
+        });
+    }
+    let change = step(&mut inner.machine, StateInput::BeginProcessing)?;
+    Ok((change, inner.generation))
+}
+
+pub(crate) fn step(
+    machine: &mut StateMachine,
+    input: StateInput,
+) -> Result<Change, TransitionError> {
     let from = machine.state();
     let to = machine.handle(input)?;
     Ok(Change { from, to })

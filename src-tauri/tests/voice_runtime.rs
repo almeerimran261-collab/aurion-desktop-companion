@@ -9,8 +9,10 @@ use std::time::{Duration, Instant};
 
 use actions::OsAdapter;
 use aurion_app_lib::voice_runtime::VoiceRuntime;
-use aurion_core::Assistant;
+use aurion_core::{Assistant, KnownFolders};
 use contracts::{ActionResult, AssistantEvent, AssistantState};
+use llm::testing::{reply, FakeProvider};
+use llm::ReplyKind;
 use safety::{AuditLog, SafetyConfig};
 use voice::testing::FakeRecorder;
 use voice::{CancelToken, Recorder, Recording, SttEngine, VoiceError, WhisperCli};
@@ -232,6 +234,21 @@ fn fixture(stt: Arc<dyn SttEngine>) -> Fixture {
 }
 
 fn fixture_with(stt: Arc<dyn SttEngine>, os: MockOs, auto_release: Option<Duration>) -> Fixture {
+    fixture_built(stt, os, auto_release, None)
+}
+
+/// With cloud use on and a model that suggests opening a website.
+fn fixture_suggesting(stt: Arc<dyn SttEngine>) -> Fixture {
+    let provider = FakeProvider::new(vec![Ok(reply(ReplyKind::OpenSite, "github.com"))]);
+    fixture_built(stt, MockOs::default(), None, Some(provider))
+}
+
+fn fixture_built(
+    stt: Arc<dyn SttEngine>,
+    os: MockOs,
+    auto_release: Option<Duration>,
+    provider: Option<FakeProvider>,
+) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let audit_path = dir.path().join("audit.jsonl");
     let wav_dir = dir.path().join("wav");
@@ -239,12 +256,17 @@ fn fixture_with(stt: Arc<dyn SttEngine>, os: MockOs, auto_release: Option<Durati
     let os = Arc::new(os);
     let events: Events = Arc::default();
     let sink = Arc::clone(&events);
-    let assistant = Arc::new(Assistant::new(
+    let mut assistant = Assistant::new(
         SafetyConfig::default_windows(),
         Box::new(SharedOs(Arc::clone(&os))),
         AuditLog::new(audit_path.clone()),
         Box::new(move |event| sink.lock().unwrap().push(event)),
-    ));
+    );
+    if let Some(provider) = provider {
+        assistant = assistant.with_cloud(Box::new(provider), KnownFolders::default());
+        assistant.set_cloud_enabled(true);
+    }
+    let assistant = Arc::new(assistant);
     let recorder = Arc::new(FakeRecorder::new(canned()));
     let shows = Arc::new(AtomicUsize::new(0));
     let shown = Arc::clone(&shows);
@@ -302,6 +324,19 @@ impl Fixture {
                 _ => None,
             })
             .collect()
+    }
+    /// The id of the one question that was asked.
+    fn question_id(&self) -> u32 {
+        let asked: Vec<u32> = self
+            .events()
+            .into_iter()
+            .filter_map(|e| match e {
+                AssistantEvent::ConfirmRequested { confirmation } => Some(confirmation.id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(asked.len(), 1, "events: {:?}", self.events());
+        asked[0]
     }
     fn wav_files(&self) -> usize {
         std::fs::read_dir(&self.wav_dir).unwrap().count()
@@ -812,4 +847,41 @@ fn recognizer_panic_becomes_a_plain_failure_and_deletes_the_wav() {
     assert_eq!(f.assistant.state(), AssistantState::Error);
     assert!(!stt.wav().exists());
     assert_eq!(f.wav_files(), 0);
+}
+
+const SUGGESTING: &str = "show me where the code lives";
+
+#[test]
+fn a_voice_command_that_suggests_something_asks_by_event() {
+    let f = fixture_suggesting(Arc::new(FakeStt::new(Reply::Text(SUGGESTING))));
+
+    f.say();
+
+    let id = f.question_id();
+    assert_eq!(f.assistant.state(), AssistantState::Confirming);
+    assert!(f.finished().is_empty(), "the command is not finished yet");
+    assert!(f.os.calls().is_empty(), "nothing runs before the answer");
+
+    assert!(matches!(f.assistant.confirm(id), ActionResult::Ok { .. }));
+    assert_eq!(f.os.calls().len(), 1);
+    assert!(f.os.calls()[0].starts_with("open_url https://github.com"));
+}
+
+#[test]
+fn push_to_talk_while_a_question_is_open_drops_it_and_listens() {
+    let f = fixture_suggesting(Arc::new(FakeStt::new(Reply::Text(SUGGESTING))));
+    f.say();
+    let id = f.question_id();
+    assert_eq!(f.assistant.state(), AssistantState::Confirming);
+
+    assert!(f.runtime.on_press().is_none());
+
+    assert_eq!(f.assistant.state(), AssistantState::Listening);
+    assert!(f.recorder.is_recording());
+    assert!(matches!(
+        f.assistant.confirm(id),
+        ActionResult::Failed { .. }
+    ));
+    assert_eq!(f.assistant.state(), AssistantState::Listening);
+    assert!(f.os.calls().is_empty());
 }

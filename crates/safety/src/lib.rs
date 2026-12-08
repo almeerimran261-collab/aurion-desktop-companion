@@ -4,6 +4,6 @@ pub mod audit;
 pub mod config;
 pub mod validate;
 
-pub use audit::{AuditEntry, AuditLog};
+pub use audit::{AuditEntry, AuditLog, Source};
 pub use config::SafetyConfig;
 pub use validate::{normalize_url, validate, SafetyError};

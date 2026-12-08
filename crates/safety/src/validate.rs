@@ -71,11 +71,17 @@ fn resolve_app(name: &str, cfg: &SafetyConfig) -> Result<Action, SafetyError> {
     resolve_installed(&key, cfg)?.ok_or_else(|| SafetyError::UnknownApp(name.trim().to_string()))
 }
 
+/// A name with its ends trimmed and each run of whitespace as one space.
+fn collapse_whitespace(name: &str) -> String {
+    name.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// The installed app called `key`, or else the only one whose name has every word of `key`.
 /// `key` is lower-case, and is only ever compared with names: the action is built from the
 /// list entry. Two different names are never chosen between.
 fn resolve_installed(key: &str, cfg: &SafetyConfig) -> Result<Option<Action>, SafetyError> {
-    let asked = words(key);
+    let key = collapse_whitespace(key);
+    let asked = words(&key);
     // A request with no words would otherwise match every name.
     if asked.is_empty() {
         return Ok(None);
@@ -83,19 +89,19 @@ fn resolve_installed(key: &str, cfg: &SafetyConfig) -> Result<Option<Action>, Sa
     // Keyed by lower-case name: sorted, and a name listed twice is one app (the first).
     let mut matches = BTreeMap::new();
     for app in cfg.installed.iter() {
-        let name = app.name.to_lowercase();
+        let name = collapse_whitespace(&app.name).to_lowercase();
         let has = words(&name);
         if asked.iter().all(|word| has.contains(word)) {
             matches.entry(name).or_insert(app);
         }
     }
-    let found = match matches.get(key) {
+    let found = match matches.get(&key) {
         Some(exact) => *exact,
         None if matches.len() > 1 => {
-            let names: Vec<&str> = matches
+            let names: Vec<String> = matches
                 .values()
                 .take(MAX_NAMED_MATCHES)
-                .map(|app| app.name.as_str())
+                .map(|app| collapse_whitespace(&app.name))
                 .collect();
             return Err(SafetyError::AmbiguousApp(names.join(", ")));
         }

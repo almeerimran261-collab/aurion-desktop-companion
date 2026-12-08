@@ -252,3 +252,157 @@ fn everything_that_is_not_an_installed_app_runs_at_once() {
         assert!(!needs_confirmation(&action), "{action:?}");
     }
 }
+
+fn entry(name: &str, id: &str, target: Option<&str>) -> Action {
+    Action::LaunchInstalled {
+        id: id.into(),
+        name: name.into(),
+        target: target.map(PathBuf::from),
+    }
+}
+
+#[test]
+fn real_shells_and_tools_by_name_need_a_yes() {
+    for name in [
+        "Git CMD",
+        "MySQL 8.0 Command Line Client",
+        "Command Palette",
+        "Ubuntu",
+        "Debian",
+        "Kali Linux",
+        "WSL Settings",
+        "Windows Subsystem for Linux",
+        "Windows Installation Assistant",
+    ] {
+        assert!(needs_confirmation(&installed(name, None)), "{name}");
+    }
+}
+
+#[test]
+fn real_shells_and_tools_by_target_need_a_yes() {
+    for (name, target) in [
+        ("MSYS2 MINGW64", "mingw64.exe"),
+        ("Python 3.12 (64-bit)", "python.exe"),
+        ("IDLE", "pythonw.exe"),
+        ("Node.js", "node.exe"),
+        ("Recovery Drive", "recoverydrive.exe"),
+        ("Disk Cleanup", "cleanmgr.exe"),
+        ("Resource Monitor", "perfmon.exe"),
+    ] {
+        assert!(needs_confirmation(&installed(name, Some(target))), "{name}");
+    }
+    for target in [
+        "git-bash.exe",
+        "git-cmd.exe",
+        "powershell_ise.exe",
+        "wscript.exe",
+        "cscript.exe",
+        "mintty.exe",
+        "msys2.exe",
+        "mingw64.exe",
+        "ucrt64.exe",
+        "clang64.exe",
+        "clangarm64.exe",
+        "mysql.exe",
+        "python.exe",
+        "pythonw.exe",
+        "py.exe",
+        "node.exe",
+        "msiexec.exe",
+        "mshta.exe",
+        "rundll32.exe",
+        "control.exe",
+        "recoverydrive.exe",
+        "cleanmgr.exe",
+        "dfrgui.exe",
+        "iscsicpl.exe",
+        "odbcad32.exe",
+        "mdsched.exe",
+        "appverif.exe",
+        "perfmon.exe",
+        "x.hta",
+    ] {
+        assert!(
+            needs_confirmation(&installed("Friendly Name", Some(target))),
+            "{target}"
+        );
+    }
+}
+
+#[test]
+fn an_id_that_is_a_path_is_judged_like_a_target() {
+    let system32 = "{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}";
+    for file in ["cmd.exe", "perfmon.exe", "x.msc", "unins000.exe"] {
+        let id = format!(r"{system32}\{file}");
+        assert!(
+            needs_confirmation(&entry("Friendly Name", &id, None)),
+            "{id}"
+        );
+        // Also when the target says something harmless.
+        let action = entry("Friendly Name", &id, Some("notepad.exe"));
+        assert!(needs_confirmation(&action), "{id}");
+    }
+    let ordinary = format!(r"{system32}\notepad.exe");
+    assert!(!needs_confirmation(&entry("Editor", &ordinary, None)));
+    // An id that is not a path is not read as a file name.
+    for id in ["Contoso.Setup_8wekyb3d8bbwe!App", "Chrome"] {
+        assert!(
+            !needs_confirmation(&entry("Friendly Name", id, None)),
+            "{id}"
+        );
+    }
+}
+
+#[test]
+fn everyday_apps_with_their_targets_still_run_at_once() {
+    for (name, id, target) in [
+        (
+            "Google Chrome",
+            "Chrome",
+            Some(r"C:\Program Files\Google\Chrome\Application\chrome.exe"),
+        ),
+        (
+            "Calculator",
+            "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App",
+            None,
+        ),
+        (
+            "Settings",
+            "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel",
+            None,
+        ),
+        (
+            "Word",
+            r"{6D809377-6AF0-444B-8957-A3773F02200E}\Microsoft Office\root\Office16\WINWORD.EXE",
+            None,
+        ),
+        ("Spotify", "Spotify", Some("Spotify.exe")),
+    ] {
+        assert!(!needs_confirmation(&entry(name, id, target)), "{name}");
+    }
+}
+
+#[test]
+fn stray_spaces_do_not_defeat_an_exact_name() {
+    for listed in ["Foo  Bar", "Foo Bar ", " Foo\tBar"] {
+        assert_eq!(
+            installed_name("foo bar", &["Foo Bar Viewer", listed]),
+            listed,
+            "{listed:?}"
+        );
+    }
+    assert_eq!(
+        installed_name(" foo   bar ", &["Foo Bar Viewer", "Foo Bar"]),
+        "Foo Bar"
+    );
+    // The same name apart from spacing is one app.
+    assert_eq!(installed_name("bar", &["Foo Bar", "Foo  Bar "]), "Foo Bar");
+}
+
+#[test]
+fn ambiguous_names_are_listed_without_stray_spaces() {
+    assert_eq!(
+        error("studio", &["Studio  B ", " Studio A"]),
+        "Several apps match: Studio A, Studio B. Say the full name."
+    );
+}

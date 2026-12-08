@@ -21,6 +21,9 @@ const NAME_PHRASES: &[&str] = &[
     "computer management",
     "event viewer",
     "system configuration",
+    "command line",
+    "command palette",
+    "subsystem for linux",
 ];
 
 /// A name that is exactly one of these needs a Yes.
@@ -35,9 +38,15 @@ const NAME_WORDS: &[&str] = &[
     "setup",
     "install",
     "installer",
+    "installation",
+    "cmd",
+    "wsl",
+    "ubuntu",
+    "debian",
+    "kali",
 ];
 
-/// Programs that need a Yes whatever the entry is called.
+/// Programs (shells, interpreters, system tools) that need a Yes whatever the entry is called.
 const TARGET_FILES: &[&str] = &[
     "cmd.exe",
     "powershell.exe",
@@ -50,10 +59,38 @@ const TARGET_FILES: &[&str] = &[
     "msconfig.exe",
     "diskpart.exe",
     "taskmgr.exe",
+    "git-bash.exe",
+    "git-cmd.exe",
+    "powershell_ise.exe",
+    "wscript.exe",
+    "cscript.exe",
+    "mintty.exe",
+    "msys2.exe",
+    "mingw64.exe",
+    "ucrt64.exe",
+    "clang64.exe",
+    "clangarm64.exe",
+    "mysql.exe",
+    "python.exe",
+    "pythonw.exe",
+    "py.exe",
+    "node.exe",
+    "msiexec.exe",
+    "mshta.exe",
+    "rundll32.exe",
+    "control.exe",
+    "recoverydrive.exe",
+    "cleanmgr.exe",
+    "dfrgui.exe",
+    "iscsicpl.exe",
+    "odbcad32.exe",
+    "mdsched.exe",
+    "appverif.exe",
+    "perfmon.exe",
 ];
 
 /// Consoles, control panel items and scripts.
-const TARGET_EXTENSIONS: &[&str] = &["msc", "cpl", "bat", "cmd", "ps1", "vbs", "reg"];
+const TARGET_EXTENSIONS: &[&str] = &["msc", "cpl", "bat", "cmd", "ps1", "vbs", "reg", "hta"];
 
 /// A target file name containing one of these is an installer or uninstaller
 /// ("unins000.exe", "FooSetup.exe").
@@ -63,8 +100,12 @@ const TARGET_PARTS: &[&str] = &["unins", "install", "setup"];
 /// the other actions are limited by `validate`, or were chosen by the user in Settings.
 pub fn needs_confirmation(action: &Action) -> bool {
     match action {
-        Action::LaunchInstalled { name, target, .. } => {
-            risky_name(name) || target.as_deref().is_some_and(risky_target)
+        Action::LaunchInstalled { id, name, target } => {
+            risky_name(name)
+                || target.as_deref().is_some_and(risky_target)
+                // A backstop for when the target could not be read: many ids are paths,
+                // such as "{GUID}\cmd.exe".
+                || (id.contains(['\\', '/']) && risky_target(Path::new(id)))
         }
         Action::LaunchApp { .. }
         | Action::OpenPath { .. }

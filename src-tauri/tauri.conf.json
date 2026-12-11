@@ -14,8 +14,8 @@
       {
         "label": "main",
         "title": "Milo",
-        "width": 400,
-        "height": 64,
+        "width": 340,
+        "height": 48,
         "decorations": false,
         "transparent": true,
         "alwaysOnTop": true,

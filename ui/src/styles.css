@@ -123,12 +123,13 @@ button:disabled { cursor: default; opacity: 0.5; }
   color-scheme: light;
   box-sizing: border-box;
   margin: 0;
-  padding: 10px 14px;
+  padding: 8px 12px;
+  font-size: 13px;
   color: #16181d;
   background: rgba(255, 255, 255, 0.88);
   border: 1px solid rgba(255, 255, 255, 0.9);
-  border-radius: 24px;
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.22);
+  border-radius: 20px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
   backdrop-filter: blur(18px);
   transition: border-radius 150ms ease, padding 150ms ease;
 }
@@ -138,16 +139,16 @@ button:disabled { cursor: default; opacity: 0.5; }
 .island-root[data-mode="speaking"],
 .island-root[data-mode="done"] {
   border-radius: 999px;
-  padding: 6px 12px;
-  /* Never shorter than the window's MIN_HEIGHT (48 logical px in island.rs), so no
+  padding: 4px 10px;
+  /* Never shorter than the window's MIN_HEIGHT (40 logical px in island.rs), so no
      transparent strip is left below the pill. */
-  min-height: 48px;
+  min-height: 40px;
   display: flex;
   flex-direction: column;
   justify-content: center;
 }
 /* A start-up warning makes the typing island two lines tall: a card, not a pill. */
-.island-root[data-mode="typing"]:has(.island-warning) { border-radius: 24px; }
+.island-root[data-mode="typing"]:has(.island-warning) { border-radius: 20px; }
 .island-warning {
   margin: 0 0 6px;
   padding: 0 4px;
@@ -172,11 +173,11 @@ button:disabled { cursor: default; opacity: 0.5; }
 .island-root .command-form { display: flex; gap: 6px; }
 .island-root .command-form input { flex: 1; min-width: 0; border-radius: 999px; }
 .island-root input,
-.island-root button { background: rgba(255, 255, 255, 0.7); }
-.island-settings { border-radius: 50%; padding: 6px 9px; }
+.island-root button { background: rgba(255, 255, 255, 0.7); padding: 4px 10px; font-size: inherit; }
+.island-settings { border-radius: 50%; padding: 4px 8px; }
 .island-note { margin: 0; flex: 1; color: var(--muted); }
 .island-root .mic-indicator { flex: 1; }
-.island-root .mic-on { padding: 4px 10px; border-radius: 999px; }
+.island-root .mic-on { padding: 3px 8px; border-radius: 999px; }
 .island-root .result { overflow-wrap: anywhere; }
 /* --island-max-height is 60 percent of the SCREEN, set from window.screen by Island.tsx
    (vh would be the island window's own height, which only follows the content). */

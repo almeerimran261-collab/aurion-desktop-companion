@@ -12,11 +12,11 @@ pub struct Rect {
 }
 
 /// Island width, in logical pixels.
-pub const WIDTH: f64 = 400.0;
+pub const WIDTH: f64 = 340.0;
 /// Space between the top of the work area and the island, in logical pixels.
 pub const TOP_GAP: f64 = 12.0;
 /// Smallest island height, in logical pixels.
-pub const MIN_HEIGHT: f64 = 48.0;
+pub const MIN_HEIGHT: f64 = 40.0;
 /// Tallest island, as a percent of the work area height.
 pub const MAX_HEIGHT_PERCENT: u32 = 60;
 
@@ -287,15 +287,15 @@ mod tests {
 
     #[test]
     fn position_on_scales_width_and_gap_and_keeps_the_origin() {
-        // 400 and 12 logical pixels become 600 and 18 at 150 percent.
+        // 340 and 12 logical pixels become 510 and 18 at 150 percent.
         let area = r(-2880, 40, 2880, 1560);
-        assert_eq!(position_on(area, 1.5), (-2880 + (2880 - 600) / 2, 58));
+        assert_eq!(position_on(area, 1.5), (-2880 + (2880 - 510) / 2, 58));
     }
 
     #[test]
     fn position_on_a_plain_monitor_matches_island_position() {
         let area = r(0, 0, 1920, 1040);
-        assert_eq!(position_on(area, 1.0), island_position(area, 400, 12));
+        assert_eq!(position_on(area, 1.0), island_position(area, 340, 12));
     }
 
     #[test]

@@ -28,6 +28,11 @@ body {
   background: var(--bg);
   color: var(--fg);
 }
+.settings-window {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+}
 .command-form {
   display: grid;
   grid-template-columns: 1fr auto;

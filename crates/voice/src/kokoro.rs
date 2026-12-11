@@ -290,9 +290,32 @@ fn tts_config(files: &KokoroFiles) -> OfflineTtsConfig {
     config
 }
 
+/// Lets only one native generate call run at a time. A call cancelled while
+/// it waited for its turn never starts.
+#[derive(Default)]
+struct NativeLock {
+    lock: Mutex<()>,
+}
+
+impl NativeLock {
+    /// Runs `work` alone, unless `cancel` was set by the time it is its turn
+    /// (then `None`).
+    fn run<T>(&self, cancel: &AtomicBool, work: impl FnOnce() -> T) -> Option<T> {
+        let _turn = lock(&self.lock);
+        if cancel.load(Ordering::SeqCst) {
+            return None;
+        }
+        Some(work())
+    }
+}
+
 /// The real synthesizer: the Kokoro model, kept loaded.
 struct SherpaSynthesizer {
     tts: OfflineTts,
+    /// sherpa-onnx does not promise that two generate calls on one engine may
+    /// run at once, and an interrupted call only ends at its next sentence,
+    /// so the next one waits for it.
+    native: NativeLock,
 }
 
 impl SherpaSynthesizer {
@@ -303,7 +326,10 @@ impl SherpaSynthesizer {
             .map(|p| p.display().to_string())
             .unwrap_or_default();
         OfflineTts::create(&tts_config(files))
-            .map(|tts| Self { tts })
+            .map(|tts| Self {
+                tts,
+                native: NativeLock::default(),
+            })
             .ok_or_else(|| {
                 VoiceError::Speech(format!(
                     "The natural voice model in {dir} could not be loaded."
@@ -326,15 +352,23 @@ impl Synthesizer for SherpaSynthesizer {
             speed: 1.0,
             ..Default::default()
         };
-        let audio = self
-            .tts
-            .generate_with_config(&text, &config, Some(keep_going(Arc::clone(cancel))))
-            .ok_or_else(|| VoiceError::Speech("The natural voice couldn't read that.".into()))?;
-        let rate = u32::try_from(audio.sample_rate())
-            .ok()
-            .filter(|rate| *rate > 0)
-            .ok_or_else(|| VoiceError::Speech("The natural voice gave no sample rate.".into()))?;
-        Ok((audio.samples().to_vec(), rate))
+        let made = self.native.run(cancel, || {
+            let audio = self
+                .tts
+                .generate_with_config(&text, &config, Some(keep_going(Arc::clone(cancel))))
+                .ok_or_else(|| {
+                    VoiceError::Speech("The natural voice couldn't read that.".into())
+                })?;
+            let rate = u32::try_from(audio.sample_rate())
+                .ok()
+                .filter(|rate| *rate > 0)
+                .ok_or_else(|| {
+                    VoiceError::Speech("The natural voice gave no sample rate.".into())
+                })?;
+            Ok((audio.samples().to_vec(), rate))
+        });
+        // Cancelled while waiting for its turn: nothing was started.
+        made.unwrap_or(Err(VoiceError::Cancelled))
     }
 }
 
@@ -894,6 +928,60 @@ mod tests {
         std::fs::create_dir(dir.path().join("model.int8.onnx")).unwrap();
         let error = kokoro_files(dir.path()).unwrap_err();
         assert!(error.contains("model.int8.onnx"), "{error}");
+    }
+
+    #[test]
+    fn native_calls_never_overlap() {
+        let lock = Arc::new(NativeLock::default());
+        let inside = Arc::new(AtomicUsize::new(0));
+        let most = Arc::new(AtomicUsize::new(0));
+        let handles: Vec<_> = (0..4)
+            .map(|_| {
+                let (lock, inside, most) =
+                    (Arc::clone(&lock), Arc::clone(&inside), Arc::clone(&most));
+                std::thread::spawn(move || {
+                    let go = AtomicBool::new(false);
+                    lock.run(&go, || {
+                        let now = inside.fetch_add(1, Ordering::SeqCst) + 1;
+                        most.fetch_max(now, Ordering::SeqCst);
+                        std::thread::sleep(Duration::from_millis(50));
+                        inside.fetch_sub(1, Ordering::SeqCst);
+                    })
+                })
+            })
+            .collect();
+        for handle in handles {
+            assert!(handle.join().unwrap().is_some());
+        }
+        assert_eq!(most.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_call_cancelled_while_waiting_never_starts() {
+        let lock = Arc::new(NativeLock::default());
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        let holder = Arc::clone(&lock);
+        let first = std::thread::spawn(move || {
+            let go = AtomicBool::new(false);
+            holder.run(&go, || wait.recv().unwrap())
+        });
+        // Let the first call take the lock.
+        std::thread::sleep(Duration::from_millis(50));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let started = Arc::new(AtomicBool::new(false));
+        let waiter = Arc::clone(&lock);
+        let (second_cancel, second_started) = (Arc::clone(&cancel), Arc::clone(&started));
+        let second = std::thread::spawn(move || {
+            waiter.run(&second_cancel, || {
+                second_started.store(true, Ordering::SeqCst)
+            })
+        });
+        std::thread::sleep(Duration::from_millis(50));
+        cancel.store(true, Ordering::SeqCst);
+        release.send(()).unwrap();
+        assert!(first.join().unwrap().is_some());
+        assert!(second.join().unwrap().is_none());
+        assert!(!started.load(Ordering::SeqCst));
     }
 
     #[test]

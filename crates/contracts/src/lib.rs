@@ -172,6 +172,25 @@ impl NaturalVoice {
     }
 }
 
+/// Which engine reads replies aloud.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum VoiceEngine {
+    /// The offline Kokoro voice.
+    Natural,
+    /// The Windows system voice.
+    System,
+}
+
+/// What Settings shows about the voice: the engine in use and, in plain words, why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct VoiceStatus {
+    pub engine: VoiceEngine,
+    pub detail: String,
+}
+
 /// An unknown or malformed voice falls back to Heart instead of making the whole settings
 /// file unreadable (it would be set aside as damaged and the user's apps lost).
 fn lenient_voice<'de, D: serde::Deserializer<'de>>(d: D) -> Result<NaturalVoice, D::Error> {

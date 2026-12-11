@@ -3,12 +3,14 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use contracts::{ActionResult, SettingsSnapshot, UserSettings};
+use contracts::{ActionResult, SettingsSnapshot, UserSettings, VoiceStatus};
 use llm::SecretStore;
 use milo_core::Assistant;
 use tauri::{AppHandle, Emitter, Manager, State};
+use voice::TtsEngine;
 
 use crate::autostart;
+use crate::natural_voice::{self, Speaker};
 use crate::shortcut;
 use crate::voice_runtime::VoiceRuntime;
 
@@ -123,6 +125,7 @@ pub fn save_settings(
     settings: UserSettings,
     app: AppHandle,
     assistant: State<'_, Arc<Assistant>>,
+    speaker: State<'_, Speaker>,
     path: State<'_, SettingsPath>,
     active: State<'_, ActiveSettings>,
 ) -> Result<(), String> {
@@ -130,7 +133,7 @@ pub fn save_settings(
     switch_cloud(
         cloud_enabled,
         |on| assistant.set_cloud_enabled(on),
-        || apply_settings(settings, &app, &assistant, &path, &active),
+        || apply_settings(settings, &app, &assistant, &speaker, &path, &active),
     )
 }
 
@@ -156,6 +159,7 @@ fn apply_settings(
     settings: UserSettings,
     app: &AppHandle,
     assistant: &Assistant,
+    speaker: &Speaker,
     path: &SettingsPath,
     active: &ActiveSettings,
 ) -> Result<(), String> {
@@ -197,11 +201,36 @@ fn apply_settings(
 
     assistant.set_config(settings::build_config(&settings));
     assistant.set_speak_replies(settings.speak_replies);
-    *lock(&active.0) = SettingsSnapshot {
-        settings,
-        warning: None,
-    };
+    // The file is already saved, so a refused voice is reported rather than undoing the save.
+    // (The voice is a closed list, so this is not expected to fail.)
+    let warning = speaker.set_voice(settings.voice).err().map(|err| {
+        eprintln!("milo: could not change the voice: {err}");
+        format!("The voice could not be changed ({err}).")
+    });
+    *lock(&active.0) = SettingsSnapshot { settings, warning };
     Ok(())
+}
+
+/// Which voice engine speaks, and why (for the Settings status line).
+#[tauri::command]
+pub fn get_voice_status(speaker: State<'_, Speaker>) -> VoiceStatus {
+    speaker.status()
+}
+
+/// Say a fixed sentence with the saved voice, through the engine in use. Any speech in progress
+/// is stopped first. Speaks even when spoken replies are off: the user asked to hear it.
+/// Runs on a blocking thread until the sentence ends or is stopped (Esc, Cancel, hide).
+#[tauri::command]
+pub async fn preview_voice(speaker: State<'_, Speaker>) -> Result<(), String> {
+    let speaker = speaker.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        speaker.stop();
+        speaker
+            .speak(natural_voice::PREVIEW_LINE)
+            .map_err(|err| err.to_string())
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 /// What the settings window looks like, without Tauri types so it can be tested.

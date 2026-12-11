@@ -178,3 +178,22 @@ fn unknown_or_malformed_voice_loads_heart() {
         assert_eq!(s.shortcut, "Ctrl+Shift+K");
     }
 }
+
+#[test]
+fn voice_status_serializes_with_lowercase_engine_names() {
+    use contracts::{VoiceEngine, VoiceStatus};
+    for (engine, name) in [
+        (VoiceEngine::Natural, "natural"),
+        (VoiceEngine::System, "system"),
+    ] {
+        let status = VoiceStatus {
+            engine,
+            detail: "why".into(),
+        };
+        assert_eq!(
+            serde_json::to_string(&status).unwrap(),
+            format!(r#"{{"engine":"{name}","detail":"why"}}"#)
+        );
+        assert_eq!(roundtrip(&status), status);
+    }
+}

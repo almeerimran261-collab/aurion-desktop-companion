@@ -11,6 +11,8 @@
     "allow-has-api-key",
     "allow-set-api-key",
     "allow-delete-api-key",
-    "allow-clear-chat"
+    "allow-clear-chat",
+    "allow-get-voice-status",
+    "allow-preview-voice"
   ]
 }

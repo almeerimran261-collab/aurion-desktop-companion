@@ -1,5 +1,6 @@
 pub mod autostart;
 pub mod commands;
+pub mod island;
 mod migrate;
 pub mod shortcut;
 mod tray;

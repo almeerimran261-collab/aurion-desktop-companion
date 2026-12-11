@@ -267,20 +267,74 @@ describe("Island", () => {
     expect(api.cancel).not.toHaveBeenCalled();
     expect(api.hideWindow).not.toHaveBeenCalled();
   });
-  it("a_startup_warning_shows_once_and_clears_on_escape", async () => {
+  it("a_startup_warning_shows_above_the_command_box_and_clears_on_escape", async () => {
     api.getSettings.mockResolvedValue({ settings: {}, warning: "Shortcut is taken." });
     await ready();
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Shortcut is taken.");
-    expect(mode()).toBe("failed");
+    expect(mode()).toBe("typing");
+    expect(screen.getByLabelText("Command")).toBeInTheDocument();
 
     fireEvent.keyDown(document, { key: "Escape" });
     expect(api.hideWindow).toHaveBeenCalledTimes(1);
-    expect(mode()).toBe("typing");
+    expect(screen.queryByRole("alert")).toBeNull();
 
     act(() => api.focus?.());
-    expect(mode()).toBe("typing");
+    expect(screen.queryByRole("alert")).toBeNull();
     expect(api.getSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it("a_summon_keeps_the_startup_warning_and_focuses_the_command_box", async () => {
+    api.getSettings.mockResolvedValue({ settings: {}, warning: "Shortcut is taken." });
+    await ready();
+    await screen.findByRole("alert");
+    await waitFor(() => expect(api.focus).not.toBeNull());
+
+    act(() => api.focus?.());
+
+    expect(mode()).toBe("typing");
+    expect(screen.getByRole("alert")).toHaveTextContent("Shortcut is taken.");
+    expect(screen.getByLabelText("Command")).toHaveFocus();
+  });
+
+  it("submitting_a_command_clears_the_startup_warning", async () => {
+    api.getSettings.mockResolvedValue({ settings: {}, warning: "Shortcut is taken." });
+    await ready();
+    await screen.findByRole("alert");
+
+    await userEvent.type(screen.getByLabelText("Command"), "open notepad{Enter}");
+
+    expect(api.submitCommand).toHaveBeenCalledWith("open notepad");
+    expect(screen.queryByText("Shortcut is taken.")).toBeNull();
+  });
+
+  it("the_startup_warning_never_shows_over_a_question_a_running_state_or_a_result", async () => {
+    api.getSettings.mockResolvedValue({ settings: {}, warning: "Shortcut is taken." });
+    await ready();
+    await screen.findByRole("alert");
+
+    emit({ type: "StateChanged", state: { type: "Listening" } });
+    expect(screen.queryByText("Shortcut is taken.")).toBeNull();
+    emit({ type: "StateChanged", state: { type: "Confirming" } });
+    emit({ type: "ConfirmRequested", confirmation });
+    expect(mode()).toBe("question");
+    expect(screen.queryByText("Shortcut is taken.")).toBeNull();
+    emit({ type: "StateChanged", state: { type: "Idle" } });
+    emit({ type: "Finished", result: { type: "Answer", text: "Paris." } });
+    expect(mode()).toBe("answer");
+    expect(screen.queryByText("Shortcut is taken.")).toBeNull();
+  });
+
+  it("the_scroll_cap_comes_from_the_screen_height", async () => {
+    const before = Object.getOwnPropertyDescriptor(window.screen, "availHeight");
+    Object.defineProperty(window.screen, "availHeight", { value: 1000, configurable: true });
+    try {
+      await ready();
+      expect(screen.getByRole("main").style.getPropertyValue("--island-max-height")).toBe("600px");
+    } finally {
+      if (before) Object.defineProperty(window.screen, "availHeight", before);
+      else delete (window.screen as unknown as Record<string, unknown>).availHeight;
+    }
   });
 
   it("a_result_is_cleared_when_summoned_again_so_the_command_box_returns", async () => {
@@ -316,16 +370,5 @@ describe("Island", () => {
     emit({ type: "StateChanged", state: { type: "Processing" } });
     act(() => api.focus?.());
     expect(mode()).toBe("working");
-  });
-  it("a_summon_clears_the_startup_warning_so_the_user_can_type", async () => {
-    api.getSettings.mockResolvedValue({ settings: {}, warning: "Shortcut is taken." });
-    await ready();
-    await screen.findByRole("alert");
-    await waitFor(() => expect(api.focus).not.toBeNull());
-
-    act(() => api.focus?.());
-
-    expect(mode()).toBe("typing");
-    expect(screen.getByLabelText("Command")).toHaveFocus();
   });
 });

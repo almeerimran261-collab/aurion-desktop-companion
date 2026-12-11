@@ -139,6 +139,21 @@ button:disabled { cursor: default; opacity: 0.5; }
 .island-root[data-mode="done"] {
   border-radius: 999px;
   padding: 6px 12px;
+  /* Never shorter than the window's MIN_HEIGHT (48 logical px in island.rs), so no
+     transparent strip is left below the pill. */
+  min-height: 48px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+/* A start-up warning makes the typing island two lines tall: a card, not a pill. */
+.island-root[data-mode="typing"]:has(.island-warning) { border-radius: 24px; }
+.island-warning {
+  margin: 0 0 6px;
+  padding: 0 4px;
+  color: var(--bad);
+  font-size: 0.9em;
+  overflow-wrap: anywhere;
 }
 .island-row {
   display: flex;
@@ -163,9 +178,11 @@ button:disabled { cursor: default; opacity: 0.5; }
 .island-root .mic-indicator { flex: 1; }
 .island-root .mic-on { padding: 4px 10px; border-radius: 999px; }
 .island-root .result { overflow-wrap: anywhere; }
+/* --island-max-height is 60 percent of the SCREEN, set from window.screen by Island.tsx
+   (vh would be the island window's own height, which only follows the content). */
 .island-scroll,
 .island-root .confirm {
-  max-height: calc(60vh - 80px);
+  max-height: calc(var(--island-max-height, 480px) - 80px);
   overflow: auto;
 }
 .island-root .confirm { border-radius: 16px; }

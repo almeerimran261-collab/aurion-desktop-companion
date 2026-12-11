@@ -115,7 +115,19 @@ describe("useIslandLifecycle", () => {
     expect(api.hideWindow).toHaveBeenCalledTimes(1);
   });
 
+  it("blur_hides_an_island_that_already_had_focus_when_the_hook_started", () => {
+    const hasFocus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    try {
+      setup("typing");
+      blur();
+      expect(api.hideWindow).toHaveBeenCalledTimes(1);
+    } finally {
+      hasFocus.mockRestore();
+    }
+  });
+
   it("blur_never_hides_an_island_that_never_had_focus", () => {
+    vi.spyOn(document, "hasFocus").mockReturnValueOnce(false);
     setup("typing");
     blur();
     expect(api.hideWindow).not.toHaveBeenCalled();

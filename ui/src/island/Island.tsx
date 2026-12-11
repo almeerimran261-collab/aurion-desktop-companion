@@ -6,7 +6,8 @@ import { MicIndicator } from "../components/MicIndicator";
 import { ResultView } from "../components/ResultView";
 import { useAssistant } from "../hooks/useAssistant";
 import * as api from "../tauriApi";
-import { islandMode } from "./mode";
+import { applyIslandMaxHeight } from "./maxHeight";
+import { islandMode, showsWarning } from "./mode";
 import { useIslandLifecycle } from "./useIslandLifecycle";
 
 /** The small always-on-top island: one view per mode (see `islandMode`). */
@@ -24,8 +25,8 @@ export function Island() {
     focusSignal,
   } = useAssistant();
 
-  // A settings-file or shortcut warning found at start shows once, until the next command,
-  // Escape or a hide.
+  // A settings-file or shortcut warning found at start shows above the command box until the
+  // next command, Escape or a hide. A summon does not clear it: that is when it is first seen.
   const [warning, setWarning] = useState<string | null>(null);
   useEffect(() => {
     let disposed = false;
@@ -40,7 +41,7 @@ export function Island() {
     };
   }, []);
 
-  const mode = islandMode({ state, result: lastResult, pending, warning });
+  const mode = islandMode({ state, result: lastResult, pending });
   const rootRef = useRef<HTMLElement>(null);
 
   // Whenever the island hides, what it showed is forgotten so it comes back to the command box.
@@ -51,7 +52,18 @@ export function Island() {
 
   useIslandLifecycle({ mode, state, cancel, forgetAnswer, rootRef, onHide });
 
-  // Summoned again: drop the old result, but never an open question or a running state.
+  // The scroll cap comes from the screen, not from the island window (see `maxHeight.ts`).
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    const apply = () => applyIslandMaxHeight(root);
+    apply();
+    window.addEventListener("resize", apply);
+    return () => window.removeEventListener("resize", apply);
+  }, []);
+
+  // Summoned again: drop the old result, but never an open question or a running state, and
+  // keep a start-up warning (the first summon after an autostart is when it is seen).
   const modeNow = useRef(mode);
   modeNow.current = mode;
   useEffect(() => {
@@ -59,7 +71,6 @@ export function Island() {
     const current = modeNow.current;
     if (current === "typing" || current === "done" || current === "failed" || current === "answer")
     {
-      setWarning(null);
       clearResult();
     }
   }, [focusSignal, clearResult]);
@@ -74,6 +85,11 @@ export function Island() {
 
   return (
     <main ref={rootRef} className="island-root" data-mode={mode}>
+      {showsWarning(mode) && warning !== null && (
+        <p role="alert" className="island-warning">
+          {warning}
+        </p>
+      )}
       {mode === "typing" && (
         <div className="island-row">
           <CommandInput state={state} onSubmit={submitCommand} focusSignal={focusSignal} />
@@ -108,13 +124,7 @@ export function Island() {
       )}
       {(mode === "done" || mode === "failed" || mode === "answer") && (
         <div className="island-scroll">
-          {mode === "failed" && warning !== null && lastResult?.type !== "Failed" ? (
-            <p role="alert" className="result result-failed">
-              {warning}
-            </p>
-          ) : (
-            <ResultView result={lastResult} onClearChat={() => void clearChat()} />
-          )}
+          <ResultView result={lastResult} onClearChat={() => void clearChat()} />
         </div>
       )}
       {mode === "question" && pending && (

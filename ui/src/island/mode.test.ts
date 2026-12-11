@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ActionResult } from "../generated/ActionResult";
 import type { AssistantState } from "../generated/AssistantState";
 import type { Confirmation } from "../generated/Confirmation";
-import { isIdle, islandMode } from "./mode";
+import { isIdle, islandMode, showsWarning } from "./mode";
 
 const state = (type: AssistantState["type"]) => ({ type }) as AssistantState;
 const failed: ActionResult = { type: "Failed", reason: "no" };
@@ -11,21 +11,19 @@ const answer: ActionResult = { type: "Answer", text: "hi" };
 const question = { id: 1 } as unknown as Confirmation;
 
 function input(over: Partial<Parameters<typeof islandMode>[0]> = {}) {
-  return { state: state("Idle"), result: null, pending: null, warning: null, ...over };
+  return { state: state("Idle"), result: null, pending: null, ...over };
 }
 
 describe("islandMode", () => {
   it("a_question_wins_over_everything", () => {
     expect(
-      islandMode(input({ state: state("Confirming"), pending: question, result: failed, warning: "w" })),
+      islandMode(input({ state: state("Confirming"), pending: question, result: failed })),
     ).toBe("question");
     expect(islandMode(input({ state: state("Listening"), pending: question }))).toBe("question");
   });
 
   it("listening_beats_a_failed_result", () => {
-    expect(islandMode(input({ state: state("Listening"), result: failed, warning: "w" }))).toBe(
-      "listening",
-    );
+    expect(islandMode(input({ state: state("Listening"), result: failed }))).toBe("listening");
   });
 
   it("working_while_processing", () => {
@@ -53,9 +51,11 @@ describe("islandMode", () => {
     expect(islandMode(input())).toBe("typing");
   });
 
-  it("a_warning_shows_as_failed_when_nothing_else_is_going_on", () => {
-    expect(islandMode(input({ warning: "shortcut taken" }))).toBe("failed");
-    expect(islandMode(input({ warning: "w", result: answer }))).toBe("failed");
+  it("a_startup_warning_shows_only_above_the_command_box", () => {
+    expect(showsWarning("typing")).toBe(true);
+    for (const m of ["listening", "working", "speaking", "done", "failed", "question", "answer"] as const) {
+      expect(showsWarning(m)).toBe(false);
+    }
   });
 
   it("idle_means_typing_or_done_only", () => {

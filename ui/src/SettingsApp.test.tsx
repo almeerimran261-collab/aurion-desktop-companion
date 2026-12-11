@@ -1,9 +1,10 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = vi.hoisted(() => ({
   getSettings: vi.fn(),
   onAssistantEvent: vi.fn(async () => () => {}),
+  close: vi.fn(),
 }));
 
 vi.mock("./tauriApi", () => ({
@@ -16,7 +17,7 @@ vi.mock("./tauriApi", () => ({
   onAssistantEvent: api.onAssistantEvent,
 }));
 vi.mock("@tauri-apps/api/window", () => ({
-  getCurrentWindow: () => ({ label: "settings", close: vi.fn() }),
+  getCurrentWindow: () => ({ label: "settings", close: api.close }),
 }));
 
 import { SettingsApp } from "./SettingsApp";
@@ -24,6 +25,7 @@ import { SettingsApp } from "./SettingsApp";
 describe("SettingsApp", () => {
   beforeEach(() => {
     api.onAssistantEvent.mockClear();
+    api.close.mockReset().mockResolvedValue(undefined);
     api.getSettings.mockReset().mockResolvedValue({
       settings: { shortcut: "Ctrl+Alt+A", apps: [], sites: [], push_to_talk: "Ctrl+Alt+V", speak_replies: true, start_with_windows: false, cloud_enabled: false },
       warning: null,
@@ -40,5 +42,22 @@ describe("SettingsApp", () => {
     render(<SettingsApp />);
     await screen.findByText(/settings/i);
     expect(api.onAssistantEvent).not.toHaveBeenCalled();
+  });
+
+  it("back_closes_the_window", async () => {
+    render(<SettingsApp />);
+    await screen.findByRole("heading", { name: "Settings" });
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(api.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("a_refused_close_is_shown_not_swallowed", async () => {
+    api.close.mockRejectedValue(new Error("window.close not allowed"));
+    render(<SettingsApp />);
+    await screen.findByRole("heading", { name: "Settings" });
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Could not close this window: window.close not allowed",
+    );
   });
 });

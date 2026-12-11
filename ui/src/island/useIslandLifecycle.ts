@@ -24,8 +24,8 @@ export function useIslandLifecycle({ mode, state, cancel, forgetAnswer, rootRef,
   const cancelRef = useRef(cancel);
   const forgetRef = useRef(forgetAnswer);
   const onHideRef = useRef(onHide);
-  /** The island has received focus since it was last shown. */
-  const hadFocus = useRef(false);
+  /** The island has received focus since it was last shown (it may already have it at start). */
+  const hadFocus = useRef(typeof document !== "undefined" && document.hasFocus());
   useEffect(() => {
     modeRef.current = mode;
     stateRef.current = state;

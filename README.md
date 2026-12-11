@@ -113,6 +113,22 @@ Names Milo reads differently:
 - **Push-to-talk key already in use by another program:** Milo says so on save or at start-up. The summon key still works. Choose another push-to-talk key in Settings.
 - **"I didn't hear anything.":** nothing was recorded or understood. Hold the key a little longer, speak closer to the microphone, and check the right microphone is the Windows default. Very short or empty results, and common phrases the recognizer invents on silence such as "thank you", are treated the same way.
 
+### Natural voice (optional)
+
+Milo speaks with the Windows voice until you install a better one. The natural voice is Kokoro, which runs on your own computer; no text is sent anywhere to speak it.
+
+1. One-time setup: run `powershell -NoProfile -ExecutionPolicy Bypass -File tools\fetch-voice.ps1` (see [tools/README.md](tools/README.md)). It downloads about 132 MB once, checks it, and installs six small files into `%APPDATA%\dev.milo.desktop\voice\kokoro\`.
+2. Open **Settings**, pick a voice (Heart, Adam or Emma), and use **Preview** to hear it.
+3. Until the files are installed, or if they fail to load, Milo keeps using the Windows voice, and Settings says why.
+
+Honest limits:
+
+- Speech is generated at roughly real-time speed on an ordinary computer, so a long reply takes about as long to generate as to say. Speed has not been measured on a real machine yet.
+- **Esc** or **Cancel** takes effect at the end of the sentence being generated, not in the middle of a word.
+- Pronunciation comes from a word list, not from a rules engine (the GPL-licensed espeak-ng is deliberately not used). A few unusual names may be respelled or skipped, and tense or plural endings of words not in the list may be dropped.
+
+Licences for the voice model and its runtime are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
 ### Adding your own apps and sites
 
 Open **Settings** (the gear on the island, or the tray menu). Under *Apps* click **Add app**, give it a name and the full path to its `.exe` (for example `C:\Tools\app.exe`), then **Save**. After that `open <name>` works immediately and runs without a question. Sites work the same way with a full `https://` address. You only need this for programs that are not in the [installed-app list](#installed-apps), or to give one your own name. Milo can start the built-in apps, the ones you enter here and installed apps; it never runs a program from a path you or the model type, and never passes it arguments of its own. (Web addresses, folders and documents can also be opened by typing them in full, subject to the safety checks.) Settings are stored in `%APPDATA%\dev.milo.desktop\settings.json`.
@@ -212,6 +228,16 @@ A person runs these with their own key. Replies come from a model, so wording an
 | `cargo run -p llm --example ask -- "what is a linked list"` (makes one real request with the saved key) | Prints the reply kind and text | |
 | Look at your Groq account page | Note what the free limits actually are | |
 | Look at `audit.jsonl` after the checks above | `source` and `decision` match what you did; no answer text and no key | |
+
+## Manual checks (natural voice)
+
+NOT yet run on a real machine. A person runs these after `tools\fetch-voice.ps1`:
+
+- [ ] `powershell -NoProfile -ExecutionPolicy Bypass -File tools\fetch-voice.ps1` ends with `Voice is set up.`, and `-VerifyOnly` prints `OK` for six files.
+- [ ] Settings shows the natural voice as in use; Preview speaks "Hi, I'm Milo. This is how I sound." in Heart, Adam and Emma.
+- [ ] A voice command is answered aloud in the chosen voice. Note how long a sentence takes to start and to finish.
+- [ ] Esc during a long reply stops it by the end of the current sentence.
+- [ ] Rename or remove the `kokoro` folder, restart Milo: it still starts, speaks with the Windows voice, and Settings explains why.
 
 ## Manual checks (easier commands)
 
@@ -348,7 +374,7 @@ crates/actions     executes Actions through an OS adapter; reads the installed-a
 crates/voice       recording, offline speech recognition (whisper.cpp) and text to speech
 crates/llm         cloud model interface, Groq adapter and API key storage
 crates/core        state machine and the command pipeline
-tools              fetch-whisper.ps1, the one-time voice setup script
+tools              fetch-whisper.ps1 and fetch-voice.ps1, the one-time voice setup scripts
 src-tauri          Tauri shell: island and Settings windows, tray, commands
 ui                 React: the island and the Settings screen
 ```

@@ -47,7 +47,11 @@ Rust is the source of truth. `cargo test -p contracts` regenerates the TypeScrip
 | `actions` | Runs an `Action` through an OS adapter; `installed_apps` reads the installed-app list |
 | `core` | State machine and the command pipeline (typed and voice), including the cloud fallback and confirmation |
 | `llm` | The cloud model: the `LlmProvider` trait, the request and strict reply parsing, the `Groq` adapter and the API key store (`SecretStore`, Windows Credential Manager), with fakes for tests. It does not depend on `actions`, so it cannot run anything. |
-| `voice` | Speech in and out: `Recorder` (microphone to samples), `SttEngine` (the `whisper-cli` sidecar), `TtsEngine` (text to speech), `CancelToken`. Each is a trait with a fake for tests. |
+| `voice` | Speech in and out: `Recorder` (microphone to samples), `SttEngine` (the `whisper-cli` sidecar), `TtsEngine` (text to speech: the Windows voice, or the offline Kokoro voice through sherpa-onnx), `CancelToken`. Each is a trait with a fake for tests. |
+
+### Natural voice
+
+`TtsEngine` has two implementations in the `voice` crate: the Windows voice (`SystemTts`) and Kokoro (offline, sherpa-onnx, int8 model, pronunciation from the two shipped lexicons; espeak-ng is deliberately not used). The speaker the app holds is swappable at run time, so saving a new voice in Settings applies at once. At start-up the app looks in `%APPDATA%\dev.milo.desktop\voice\kokoro\`; if the files are missing or fail to load it keeps the Windows voice and reports the reason to Settings (`get_voice_status`). Start-up never fails because of the voice. `speak` blocks until done or stopped, and a `stop` after `speak` was entered always wins; synthesis checks for stop between sentences. The voice is a closed enum (Heart, Adam, Emma) held in the settings; the commands that read the status and preview a voice are granted to the Settings window only. `tools/fetch-voice.ps1` installs the files (see `tools/README.md`).
 
 ## Flow
 

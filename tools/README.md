@@ -55,3 +55,41 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\fetch-whisper.tests.ps
 ```
 
 Uses local fixtures and temporary folders only; no network, and it never touches your real voice folder. (Setting the `MILO_VOICE_DIR` environment variable points the script at a different voice folder; the self-test uses it.)
+
+## fetch-voice.ps1: set up the natural speaking voice
+
+Milo can speak with Kokoro, a small voice model that runs on your own computer. Without it, Milo uses the Windows voice. The model is not stored in the repo. This script fetches it for you, once.
+
+### What it does
+
+1. Downloads one archive over HTTPS into a temporary folder: `kokoro-int8-multi-lang-v1_0.tar.bz2` from the sherpa-onnx releases (132,353,410 bytes, about 132 MB).
+2. Checks its size and SHA-256 fingerprint against values written in the script. If either differs, it deletes the download, stops with an error, and installs nothing.
+3. Lists the archive with Windows' built-in `tar.exe` and refuses the whole archive if any entry name is absolute, contains `..` or contains a drive colon.
+4. Extracts only six files by name and checks each one's size: `model.int8.onnx` (114,202,993 bytes), `voices.bin` (28,200,960 bytes), `tokens.txt` (687 bytes), `lexicon-us-en.txt`, `lexicon-gb-en.txt` and `LICENSE` (the last three just must not be empty). It installs them into `%APPDATA%\dev.milo.desktop\voice\kokoro\`.
+5. Deletes the temporary folder and prints `Voice is set up.`
+
+It never runs anything it downloaded. The archive also holds an `espeak-ng-data` folder (GPL-3.0); it is never extracted or copied, and Milo does not use it.
+
+### How to run it
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\fetch-voice.ps1
+```
+
+Then pick a voice in Milo's Settings.
+
+Options:
+
+- `-VerifyOnly` checks the six installed files' sizes and downloads nothing. Exit code 1 means something is missing or wrong. Only the downloaded archive is hash-checked (at install); the installed files are checked by size.
+
+### Updating to a newer version
+
+Edit the one marked block at the top of `fetch-voice.ps1` (URL, size, SHA-256, file sizes). As with `fetch-whisper.ps1`, none of these can come from parameters or environment variables. (The only environment variable the script reads is `MILO_VOICE_DIR`, which chooses the voice folder; the files go in its `kokoro` subfolder.)
+
+### Self-test
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\fetch-voice.tests.ps1
+```
+
+Uses small local fixture archives (built with `tar.exe`) and temporary folders only; no network, and it never touches your real voice folder.

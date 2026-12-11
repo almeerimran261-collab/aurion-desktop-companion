@@ -42,6 +42,8 @@ pub fn run() {
             Some(vec![autostart::HIDDEN_FLAG]),
         ))
         .manage(shortcut::ActiveShortcut::default())
+        // Keep in step with the command list in build.rs: each window may call only the
+        // commands its capability file allows.
         .invoke_handler(tauri::generate_handler![
             commands::submit_command,
             commands::cancel,
@@ -51,6 +53,7 @@ pub fn run() {
             commands::answer_confirmation,
             commands::clear_chat,
             commands::resize_island,
+            commands::open_settings,
             commands::has_api_key,
             commands::set_api_key,
             commands::delete_api_key
@@ -294,6 +297,71 @@ mod tests {
     use contracts::{AssistantEvent, AssistantState, Confirmation};
 
     use super::expire_later;
+
+    /// The island's capability (`main`).
+    const ISLAND_CAPABILITY: &str = include_str!("../capabilities/default.json");
+    /// The settings window's capability.
+    const SETTINGS_CAPABILITY: &str = include_str!("../capabilities/settings.json");
+
+    fn grants(capability: &str, permission: &str) -> bool {
+        capability.contains(&format!("\"{permission}\""))
+    }
+
+    #[test]
+    fn the_island_cannot_change_settings_or_the_api_key() {
+        for denied in [
+            "allow-save-settings",
+            "allow-set-api-key",
+            "allow-delete-api-key",
+            "allow-has-api-key",
+        ] {
+            assert!(!grants(ISLAND_CAPABILITY, denied), "island has {denied}");
+        }
+        for allowed in [
+            "core:default",
+            "allow-submit-command",
+            "allow-cancel",
+            "allow-answer-confirmation",
+            "allow-clear-chat",
+            "allow-get-settings",
+            "allow-hide-window",
+            "allow-resize-island",
+            "allow-open-settings",
+        ] {
+            assert!(grants(ISLAND_CAPABILITY, allowed), "island lacks {allowed}");
+        }
+        assert!(grants(ISLAND_CAPABILITY, "main"));
+    }
+
+    #[test]
+    fn the_settings_window_shows_no_questions() {
+        for denied in [
+            "allow-submit-command",
+            "allow-answer-confirmation",
+            "allow-cancel",
+        ] {
+            assert!(
+                !grants(SETTINGS_CAPABILITY, denied),
+                "settings has {denied}"
+            );
+        }
+        for allowed in [
+            "core:default",
+            "allow-get-settings",
+            "allow-save-settings",
+            "allow-has-api-key",
+            "allow-set-api-key",
+            "allow-delete-api-key",
+            "allow-clear-chat",
+        ] {
+            assert!(
+                grants(SETTINGS_CAPABILITY, allowed),
+                "settings lacks {allowed}"
+            );
+        }
+        assert!(grants(SETTINGS_CAPABILITY, "settings"));
+        assert!(!grants(SETTINGS_CAPABILITY, "main"));
+    }
 
     #[test]
     fn a_question_is_expired_by_its_id_after_the_delay() {

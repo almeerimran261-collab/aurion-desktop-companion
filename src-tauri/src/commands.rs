@@ -204,6 +204,72 @@ fn apply_settings(
     Ok(())
 }
 
+/// What the settings window looks like, without Tauri types so it can be tested.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WindowSpec {
+    pub label: &'static str,
+    pub title: &'static str,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// The settings window: a normal, titled, resizable window, apart from the island.
+pub fn settings_window_spec() -> WindowSpec {
+    WindowSpec {
+        label: "settings",
+        title: "Milo Settings",
+        width: 480.0,
+        height: 680.0,
+    }
+}
+
+/// Open the settings window, or bring the open one to the front. Closing it destroys it
+/// (Tauri's default); the next call creates it again.
+///
+/// The window is built on a worker thread: on Windows, building a window from a synchronous
+/// command or an event handler (the tray menu) deadlocks (wry issue 583).
+pub fn open_settings_window(app: &AppHandle) {
+    let spec = settings_window_spec();
+    if let Some(window) = app.get_webview_window(spec.label) {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        // A second request may have created it in the meantime.
+        if app.get_webview_window(spec.label).is_some() {
+            return;
+        }
+        let built = tauri::WebviewWindowBuilder::new(
+            &app,
+            spec.label,
+            tauri::WebviewUrl::App("index.html".into()),
+        )
+        .title(spec.title)
+        .inner_size(spec.width, spec.height)
+        .resizable(true)
+        .center()
+        .always_on_top(false)
+        .skip_taskbar(false)
+        .build();
+        match built {
+            Ok(window) => {
+                let _ = window.set_focus();
+            }
+            Err(err) => eprintln!("milo: could not open the settings window: {err}"),
+        }
+    });
+}
+
+/// Open Settings in its own window (the island's gear button). Async, so it does not run on
+/// the main thread (see `open_settings_window`).
+#[tauri::command]
+pub async fn open_settings(app: AppHandle) {
+    open_settings_window(&app);
+}
+
 /// Hide the window to the tray (used by Escape when nothing is running).
 #[tauri::command]
 pub fn hide_window(app: tauri::AppHandle) {
@@ -223,7 +289,23 @@ mod tests {
 
     use std::cell::RefCell;
 
-    use super::{has_key, save_key, switch_cloud};
+    use super::{has_key, save_key, settings_window_spec, switch_cloud, WindowSpec};
+
+    #[test]
+    fn settings_window_options_are_a_normal_window() {
+        let spec = settings_window_spec();
+
+        assert_eq!(
+            spec,
+            WindowSpec {
+                label: "settings",
+                title: "Milo Settings",
+                width: 480.0,
+                height: 680.0,
+            }
+        );
+        assert!(!crate::window::is_island_label(spec.label));
+    }
 
     /// The calls `switch_cloud` makes, with `save` returning `saved`.
     fn switches(on: bool, saved: Result<(), String>) -> (Vec<bool>, Result<(), String>) {

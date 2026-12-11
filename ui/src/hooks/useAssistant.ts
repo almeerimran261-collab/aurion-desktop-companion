@@ -15,6 +15,8 @@ export interface UseAssistant {
   clearChat: () => Promise<void>;
   /** Stop showing an answer, once the chat has been cleared. */
   forgetAnswer: () => void;
+  /** Stop showing the last result (the island returns to the command box). */
+  clearResult: () => void;
   /** Increments each time the global shortcut asks the input to take focus. */
   focusSignal: number;
 }
@@ -121,6 +123,8 @@ export function useAssistant(): UseAssistant {
     setLastResult((shown) => (shown?.type === "Answer" ? null : shown));
   }, []);
 
+  const clearResult = useCallback(() => setLastResult(null), []);
+
   const clearChat = useCallback(async () => {
     try {
       await api.clearChat();
@@ -139,6 +143,7 @@ export function useAssistant(): UseAssistant {
     answer,
     clearChat,
     forgetAnswer,
+    clearResult,
     focusSignal,
   };
 }

@@ -10,6 +10,8 @@ const api = vi.hoisted(() => ({
   answerConfirmation: vi.fn(),
   clearChat: vi.fn(),
   openSettings: vi.fn(),
+  resizeIsland: vi.fn(),
+  getSettings: vi.fn(),
   listener: null as null | ((e: AssistantEvent) => void),
   chatCleared: null as null | (() => void),
   focus: null as null | (() => void),
@@ -22,6 +24,8 @@ vi.mock("../tauriApi", () => ({
   cancel: api.cancel,
   hideWindow: api.hideWindow,
   openSettings: api.openSettings,
+  resizeIsland: api.resizeIsland,
+  getSettings: api.getSettings,
   onFocusInput: vi.fn(async (cb: () => void) => {
     api.focus = cb;
     return () => {};
@@ -42,6 +46,12 @@ vi.mock("../tauriApi", () => ({
 
 import { Island } from "./Island";
 
+class FakeResizeObserver {
+  observe() {}
+  disconnect() {}
+  unobserve() {}
+}
+
 const confirmation = { id: 3, question: "Open this site?", detail: "https://example.com/" };
 
 async function ready() {
@@ -59,6 +69,9 @@ function mode() {
 
 describe("Island", () => {
   beforeEach(() => {
+    vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+    api.resizeIsland.mockReset().mockResolvedValue(undefined);
+    api.getSettings.mockReset().mockResolvedValue({ settings: {}, warning: null });
     api.cancel.mockReset().mockResolvedValue(undefined);
     api.hideWindow.mockReset().mockResolvedValue(undefined);
     api.openSettings.mockReset().mockResolvedValue(undefined);
@@ -219,6 +232,7 @@ describe("Island", () => {
     async (name) => {
       await ready();
       emit({ type: "StateChanged", state: { type: name } });
+      if (name === "Confirming") emit({ type: "ConfirmRequested", confirmation });
 
       fireEvent.keyDown(document, { key: "Escape" });
 
@@ -253,5 +267,55 @@ describe("Island", () => {
 
     expect(api.cancel).not.toHaveBeenCalled();
     expect(api.hideWindow).not.toHaveBeenCalled();
+  });
+  it("a_startup_warning_shows_once_and_clears_on_escape", async () => {
+    api.getSettings.mockResolvedValue({ settings: {}, warning: "Shortcut is taken." });
+    await ready();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Shortcut is taken.");
+    expect(mode()).toBe("failed");
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(api.hideWindow).toHaveBeenCalledTimes(1);
+    expect(mode()).toBe("typing");
+
+    act(() => api.focus?.());
+    expect(mode()).toBe("typing");
+    expect(api.getSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it("a_result_is_cleared_when_summoned_again_so_the_command_box_returns", async () => {
+    await ready();
+    await waitFor(() => expect(api.focus).not.toBeNull());
+    emit({ type: "Finished", result: { type: "Failed", reason: "No." } });
+    expect(screen.queryByLabelText("Command")).toBeNull();
+
+    act(() => api.focus?.());
+
+    expect(mode()).toBe("typing");
+    expect(screen.getByLabelText("Command")).toHaveFocus();
+  });
+
+  it("an_answer_is_cleared_by_escape_and_returns_to_typing", async () => {
+    await ready();
+    emit({ type: "Finished", result: { type: "Answer", text: "Paris." } });
+
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    expect(api.hideWindow).toHaveBeenCalledTimes(1);
+    expect(mode()).toBe("typing");
+  });
+
+  it("a_summon_does_not_clear_an_open_question_or_a_running_state", async () => {
+    await ready();
+    await waitFor(() => expect(api.focus).not.toBeNull());
+    emit({ type: "StateChanged", state: { type: "Confirming" } });
+    emit({ type: "ConfirmRequested", confirmation });
+    act(() => api.focus?.());
+    expect(mode()).toBe("question");
+
+    emit({ type: "StateChanged", state: { type: "Processing" } });
+    act(() => api.focus?.());
+    expect(mode()).toBe("working");
   });
 });

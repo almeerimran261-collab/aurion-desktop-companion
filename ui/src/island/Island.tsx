@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { CancelButton } from "../components/CancelButton";
 import { CommandInput } from "../components/CommandInput";
 import { ConfirmView } from "../components/ConfirmView";
@@ -7,6 +7,7 @@ import { ResultView } from "../components/ResultView";
 import { useAssistant } from "../hooks/useAssistant";
 import * as api from "../tauriApi";
 import { islandMode } from "./mode";
+import { useIslandLifecycle } from "./useIslandLifecycle";
 
 /** The small always-on-top island: one view per mode (see `islandMode`). */
 export function Island() {
@@ -19,51 +20,60 @@ export function Island() {
     answer,
     clearChat,
     forgetAnswer,
+    clearResult,
     focusSignal,
   } = useAssistant();
-  const mode = islandMode({ state, result: lastResult, pending, warning: null });
 
-  // Clearing the chat from the Settings window also removes the answer shown here.
+  // A settings-file or shortcut warning found at start shows once, until the next command,
+  // Escape or a hide.
+  const [warning, setWarning] = useState<string | null>(null);
   useEffect(() => {
-    let unlisten: (() => void) | undefined;
     let disposed = false;
     api
-      .onChatCleared(forgetAnswer)
-      .then((fn) => {
-        if (disposed) fn();
-        else unlisten = fn;
+      .getSettings()
+      .then((snapshot) => {
+        if (!disposed) setWarning(snapshot.warning);
       })
       .catch(() => undefined);
     return () => {
       disposed = true;
-      unlisten?.();
     };
-  }, [forgetAnswer]);
+  }, []);
 
-  // Escape stops whatever is running (recording, recognition, command, speech) or drops an
-  // open question; when nothing is running it hides the window. (Task 6 moves this into the
-  // island's lifecycle hook.)
+  const mode = islandMode({ state, result: lastResult, pending, warning });
+  const rootRef = useRef<HTMLElement>(null);
+
+  // Whenever the island hides, what it showed is forgotten so it comes back to the command box.
+  const onHide = useCallback(() => {
+    setWarning(null);
+    clearResult();
+  }, [clearResult]);
+
+  useIslandLifecycle({ mode, cancel, forgetAnswer, rootRef, onHide });
+
+  // Summoned again: drop the old result, but never an open question or a running state.
+  const modeNow = useRef(mode);
+  modeNow.current = mode;
   useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key !== "Escape") return;
-      if (
-        state.type === "Listening" ||
-        state.type === "Processing" ||
-        state.type === "Speaking" ||
-        state.type === "Confirming"
-      )
-        void cancel();
-      else void api.hideWindow().catch(() => undefined);
-    }
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [state, cancel]);
+    if (focusSignal === 0) return;
+    const current = modeNow.current;
+    if (current === "typing" || current === "done" || current === "failed" || current === "answer")
+      clearResult();
+  }, [focusSignal, clearResult]);
+
+  const submitCommand = useCallback(
+    (text: string) => {
+      setWarning(null);
+      return submit(text);
+    },
+    [submit],
+  );
 
   return (
-    <main className="island-root" data-mode={mode}>
+    <main ref={rootRef} className="island-root" data-mode={mode}>
       {mode === "typing" && (
         <div className="island-row">
-          <CommandInput state={state} onSubmit={submit} focusSignal={focusSignal} />
+          <CommandInput state={state} onSubmit={submitCommand} focusSignal={focusSignal} />
           <button
             type="button"
             className="island-settings"
@@ -95,7 +105,13 @@ export function Island() {
       )}
       {(mode === "done" || mode === "failed" || mode === "answer") && (
         <div className="island-scroll">
-          <ResultView result={lastResult} onClearChat={() => void clearChat()} />
+          {mode === "failed" && warning !== null && lastResult?.type !== "Failed" ? (
+            <p role="alert" className="result result-failed">
+              {warning}
+            </p>
+          ) : (
+            <ResultView result={lastResult} onClearChat={() => void clearChat()} />
+          )}
         </div>
       )}
       {mode === "question" && pending && (

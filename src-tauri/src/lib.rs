@@ -50,6 +50,7 @@ pub fn run() {
             commands::hide_window,
             commands::answer_confirmation,
             commands::clear_chat,
+            commands::resize_island,
             commands::has_api_key,
             commands::set_api_key,
             commands::delete_api_key
@@ -157,10 +158,18 @@ pub fn run() {
             }
             app.manage(commands::SettingsPath(settings_path));
             app.manage(commands::ActiveSettings(std::sync::Mutex::new(snapshot)));
+
+            // Launching Milo by hand counts as summoning it; an autostart launch stays hidden.
+            if !autostart::started_hidden(&args) {
+                island::show(app.handle());
+            }
             Ok(())
         })
         // Closing the window hides it to the tray; "Quit" in the tray menu exits.
         .on_window_event(|window, event| {
+            if !window::is_island_label(window.label()) {
+                return;
+            }
             match event {
                 WindowEvent::CloseRequested { api, .. } => {
                     api.prevent_close();
@@ -229,13 +238,7 @@ fn spawn_voice_thread(
 
 /// Bring the window up while listening, so the microphone is never on unseen.
 fn show_window(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.unminimize();
-        let _ = window.show();
-        // Best effort: Windows may refuse to hand over the foreground. Without focus, Esc
-        // would go to the previous app.
-        let _ = window.set_focus();
-    }
+    island::show(app);
 }
 
 /// A question does not stay open for ever: after `CONFIRM_TIMEOUT` it is dropped, unless it

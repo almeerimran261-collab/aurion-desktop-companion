@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use contracts::{ActionResult, SettingsSnapshot, UserSettings};
 use llm::SecretStore;
 use milo_core::Assistant;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::autostart;
 use crate::shortcut;
@@ -59,8 +59,20 @@ pub async fn answer_confirmation(
 
 /// Forget the conversation with the cloud model.
 #[tauri::command]
-pub fn clear_chat(assistant: State<'_, Arc<Assistant>>) {
+pub fn clear_chat(app: AppHandle, assistant: State<'_, Arc<Assistant>>) {
     assistant.clear_chat();
+    if let Err(err) = app.emit(CHAT_CLEARED_EVENT, ()) {
+        eprintln!("milo: could not tell the UI the chat was cleared: {err}");
+    }
+}
+
+/// Sent to the UI after the chat is cleared. Must match `CHAT_CLEARED_EVENT` in `ui/src/tauriApi.ts`.
+pub const CHAT_CLEARED_EVENT: &str = "milo://chat-cleared";
+
+/// The UI reports the height its content needs, in logical pixels.
+#[tauri::command]
+pub fn resize_island(app: AppHandle, height: f64) {
+    crate::island::resize(&app, height);
 }
 
 /// Whether an API key is saved. An unreadable store counts as no key.

@@ -241,9 +241,7 @@ fn summon_or_hide(app: &AppHandle) {
         crate::window::hide_main(app);
         return;
     }
-    let _ = window.unminimize();
-    let _ = window.show();
-    let _ = window.set_focus();
+    crate::island::show(app);
     if let Err(err) = app.emit(FOCUS_EVENT, ()) {
         eprintln!("milo: could not tell the UI to focus its input: {err}");
     }

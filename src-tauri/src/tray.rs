@@ -39,10 +39,7 @@ pub fn setup(app: &tauri::App) -> tauri::Result<()> {
 }
 
 fn show_window(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.show();
-        let _ = window.set_focus();
-    }
+    crate::island::show(app);
 }
 
 fn toggle_window(app: &AppHandle) {

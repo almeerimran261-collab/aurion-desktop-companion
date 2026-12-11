@@ -1,6 +1,7 @@
 //! The natural offline voice: Kokoro-82M run by sherpa-onnx, played through
 //! the default output device with cpal.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -10,6 +11,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat};
 use sherpa_onnx::{GenerationConfig, OfflineTts, OfflineTtsConfig};
 
+use crate::lexicon::fill_lexicon_gaps;
 use crate::{TtsEngine, VoiceError};
 
 const MODEL_FILE: &str = "model.int8.onnx";
@@ -88,6 +90,8 @@ pub struct KokoroTts {
     player: Box<dyn Player>,
     voice: AtomicI32,
     state: Mutex<StopState>,
+    /// Lowercase words of the lexicon; empty means "don't rewrite the text".
+    known: HashSet<String>,
 }
 
 impl KokoroTts {
@@ -95,12 +99,9 @@ impl KokoroTts {
     /// This takes a few seconds; call it off the user interface thread.
     pub fn new(dir: &Path, voice: i32) -> Result<Self, VoiceError> {
         let files = kokoro_files(dir).map_err(VoiceError::NotSetUp)?;
+        let known = known_words(&files.lexicons)?;
         let synth = SherpaSynthesizer::load(&files)?;
-        Ok(Self::with_parts(
-            Box::new(synth),
-            Box::new(CpalPlayer),
-            voice,
-        ))
+        Ok(Self::with_parts(Box::new(synth), Box::new(CpalPlayer), voice).with_known_words(known))
     }
 
     /// Builds an engine from any synthesizer and player (used by tests).
@@ -110,7 +111,14 @@ impl KokoroTts {
             player,
             voice: AtomicI32::new(voice),
             state: Mutex::new(StopState::default()),
+            known: HashSet::new(),
         }
+    }
+
+    /// Words the lexicon knows (lowercase). Missing words in the text are
+    /// swapped for a known stem or respelling before synthesis.
+    pub fn with_known_words(self, known: HashSet<String>) -> Self {
+        Self { known, ..self }
     }
 
     /// Chooses the speaker for the next `speak`.
@@ -130,7 +138,12 @@ impl TtsEngine for KokoroTts {
         }
         let generation = self.state().generation;
         let speaker = self.voice.load(Ordering::SeqCst);
-        let (samples, rate) = self.synth.synthesize(text, speaker)?;
+        let (samples, rate) = if self.known.is_empty() {
+            self.synth.synthesize(text, speaker)?
+        } else {
+            let filled = fill_lexicon_gaps(text, &self.known);
+            self.synth.synthesize(&filled, speaker)?
+        };
         let flag = {
             let mut state = self.state();
             // A stop that landed while the audio was being made wins.
@@ -155,6 +168,25 @@ impl TtsEngine for KokoroTts {
             flag.store(true, Ordering::SeqCst);
         }
     }
+}
+
+/// The words in the first column of the lexicon files, lowercased.
+fn known_words(lexicons: &[PathBuf]) -> Result<HashSet<String>, VoiceError> {
+    let mut words = HashSet::new();
+    for path in lexicons {
+        let text = std::fs::read_to_string(path).map_err(|e| {
+            VoiceError::Speech(format!(
+                "I couldn't read the natural voice word list {}: {e}",
+                path.display()
+            ))
+        })?;
+        words.extend(
+            text.lines()
+                .filter_map(|line| line.split_whitespace().next())
+                .map(str::to_lowercase),
+        );
+    }
+    Ok(words)
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -487,6 +519,41 @@ mod tests {
     }
 
     #[test]
+    fn missing_words_are_filled_before_synthesis() {
+        let (tts, synth, _player) = engine(Duration::ZERO, false);
+        let tts = Arc::try_unwrap(tts).ok().unwrap();
+        let known = ["i", "open", "your", "app"]
+            .iter()
+            .map(|w| w.to_string())
+            .collect();
+        let tts = tts.with_known_words(known);
+        tts.speak("I opened your apps.").unwrap();
+        assert_eq!(synth.calls.lock().unwrap()[0].0, "I open your app.");
+    }
+
+    #[test]
+    fn without_known_words_the_text_is_untouched() {
+        let (tts, synth, _player) = engine(Duration::ZERO, false);
+        tts.speak("I opened your apps.").unwrap();
+        assert_eq!(synth.calls.lock().unwrap()[0].0, "I opened your apps.");
+    }
+
+    #[test]
+    fn known_words_come_from_the_first_column_of_both_lexicons() {
+        let dir = tempfile::tempdir().unwrap();
+        let us = dir.path().join("lexicon-us-en.txt");
+        let gb = dir.path().join("lexicon-gb-en.txt");
+        std::fs::write(&us, "open \u{2C8} O p n\nIt's \u{26A} t s\n\n").unwrap();
+        std::fs::write(&gb, "colour k \u{2C8} \u{28C} l \u{259}\n").unwrap();
+        let words = known_words(&[us, gb]).unwrap();
+        let expected: HashSet<String> = ["open", "it's", "colour"]
+            .iter()
+            .map(|w| w.to_string())
+            .collect();
+        assert_eq!(words, expected);
+    }
+
+    #[test]
     fn empty_text_is_ok_without_synthesizing() {
         let (tts, synth, player) = engine(Duration::ZERO, false);
         tts.speak("").unwrap();
@@ -710,10 +777,50 @@ mod tests {
         );
         assert_eq!(rate, 24_000);
         assert!(!first.is_empty());
-        let text = "I opened your notes and saved the file for you.";
+
+        let started = Instant::now();
+        let known = known_words(&files.lexicons).unwrap();
+        eprintln!(
+            "word list read in {:.2} s ({} words)",
+            started.elapsed().as_secs_f64(),
+            known.len()
+        );
+        for (_, spoken) in crate::lexicon::RESPELL {
+            for word in spoken.split(' ') {
+                assert!(known.contains(&word.to_lowercase()), "{word} of {spoken}");
+            }
+        }
+        let phrases = [
+            "I opened Notepad and launched your apps.",
+            "Here are the details: three questions, two entries and four downloads.",
+            "I suggested the defaults and counted the characters and tokens.",
+            "Microsoft, GitHub, Groq and OneDrive are ready.",
+            "I saved the PDF on your PC in the UK and copied the URL.",
+            "Press Ctrl and the exe starts.",
+        ];
+        let mut still_unknown = Vec::new();
+        for phrase in phrases {
+            let before = crate::lexicon::unknown_words(phrase, &known);
+            let filled = fill_lexicon_gaps(phrase, &known);
+            let after = crate::lexicon::unknown_words(&filled, &known);
+            eprintln!("{phrase:?} -> {filled:?} (missing before {before:?}, after {after:?})");
+            still_unknown.extend(after);
+            let started = Instant::now();
+            let (samples, rate) = synth.synthesize(&filled, 3).unwrap();
+            eprintln!(
+                "  made in {:.2} s for {:.2} s of audio",
+                started.elapsed().as_secs_f64(),
+                samples.len() as f64 / f64::from(rate)
+            );
+        }
+        assert!(
+            still_unknown.is_empty(),
+            "words the lexicon still lacks: {still_unknown:?}"
+        );
+        let text = fill_lexicon_gaps("I opened your notes and saved the file for you.", &known);
         for speaker in [3, 11, 21] {
             let started = Instant::now();
-            let (samples, rate) = synth.synthesize(text, speaker).unwrap();
+            let (samples, rate) = synth.synthesize(&text, speaker).unwrap();
             eprintln!(
                 "speaker {speaker}: {:.2} s for {:.2} s of audio",
                 started.elapsed().as_secs_f64(),
@@ -725,7 +832,8 @@ mod tests {
         if std::env::var_os("MILO_KOKORO_SILENT").is_some() {
             return;
         }
-        let tts = KokoroTts::with_parts(Box::new(synth), Box::new(CpalPlayer), 3);
+        let tts =
+            KokoroTts::with_parts(Box::new(synth), Box::new(CpalPlayer), 3).with_known_words(known);
         tts.speak("This is how I sound.").unwrap();
     }
 }

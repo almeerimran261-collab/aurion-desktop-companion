@@ -19,6 +19,17 @@ const VOICES_FILE: &str = "voices.bin";
 const TOKENS_FILE: &str = "tokens.txt";
 const LEXICON_FILES: [&str; 2] = ["lexicon-us-en.txt", "lexicon-gb-en.txt"];
 
+/// Exact sizes of the pinned model files: a truncated or damaged download is
+/// refused before the native engine ever reads it.
+const PINNED_SIZES: [(&str, u64); 3] = [
+    (MODEL_FILE, 114_202_993),
+    (VOICES_FILE, 28_200_960),
+    (TOKENS_FILE, 687),
+];
+
+/// The speaker ids Milo offers: Heart 3, Adam 11, Emma 21.
+const VOICES: [i32; 3] = [3, 11, 21];
+
 /// Threads the model may use while speaking.
 const NUM_THREADS: i32 = 4;
 
@@ -41,8 +52,22 @@ pub struct KokoroFiles {
     pub lexicons: Vec<PathBuf>,
 }
 
-/// Finds the Kokoro files in `dir`. The error names every missing file.
+/// Finds the Kokoro files in `dir` (made absolute). The error names every
+/// missing, wrongly sized or empty file. A folder whose path has a comma is
+/// refused, because the engine takes the word lists as one comma-joined list.
 pub fn kokoro_files(dir: &Path) -> Result<KokoroFiles, String> {
+    let dir = std::path::absolute(dir).map_err(|e| {
+        format!(
+            "I couldn't find the natural voice folder {}: {e}",
+            dir.display()
+        )
+    })?;
+    if dir.to_string_lossy().contains(',') {
+        return Err(format!(
+            "The natural voice folder {} has a comma in its path, which the voice engine can't use. Please move it to a folder without commas.",
+            dir.display()
+        ));
+    }
     let names = [MODEL_FILE, VOICES_FILE, TOKENS_FILE]
         .into_iter()
         .chain(LEXICON_FILES);
@@ -54,6 +79,25 @@ pub fn kokoro_files(dir: &Path) -> Result<KokoroFiles, String> {
             missing.join(", ")
         ));
     }
+    let size = |name: &str| std::fs::metadata(dir.join(name)).map(|m| m.len()).ok();
+    let mut problems: Vec<String> = PINNED_SIZES
+        .iter()
+        .filter(|(name, expected)| size(name) != Some(*expected))
+        .map(|(name, _)| format!("{name} has the wrong size (damaged or incomplete download)"))
+        .collect();
+    problems.extend(
+        LEXICON_FILES
+            .iter()
+            .filter(|name| size(name).unwrap_or(0) == 0)
+            .map(|name| format!("{name} is empty")),
+    );
+    if !problems.is_empty() {
+        return Err(format!(
+            "The natural voice files in {} can't be used: {}. Please run tools\\fetch-voice.ps1 again.",
+            dir.display(),
+            problems.join("; ")
+        ));
+    }
     Ok(KokoroFiles {
         model: dir.join(MODEL_FILE),
         voices: dir.join(VOICES_FILE),
@@ -62,10 +106,27 @@ pub fn kokoro_files(dir: &Path) -> Result<KokoroFiles, String> {
     })
 }
 
+/// Checks that `speaker` is one of Milo's voices.
+fn check_voice(speaker: i32) -> Result<(), VoiceError> {
+    if VOICES.contains(&speaker) {
+        Ok(())
+    } else {
+        Err(VoiceError::Speech(format!(
+            "Voice {speaker} isn't one of Milo's voices (Heart 3, Adam 11, Emma 21)."
+        )))
+    }
+}
+
 /// Turns text into mono samples.
 pub trait Synthesizer: Send + Sync {
-    /// Returns mono samples and their sample rate.
-    fn synthesize(&self, text: &str, speaker: i32) -> Result<(Vec<f32>, u32), VoiceError>;
+    /// Returns mono samples and their sample rate. Should give up soon after
+    /// `cancel` becomes true (what it returns then is thrown away).
+    fn synthesize(
+        &self,
+        text: &str,
+        speaker: i32,
+        cancel: &Arc<AtomicBool>,
+    ) -> Result<(Vec<f32>, u32), VoiceError>;
 }
 
 /// Plays mono samples.
@@ -74,14 +135,14 @@ pub trait Player: Send + Sync {
     fn play(&self, samples: &[f32], rate: u32, stop: &AtomicBool) -> Result<(), VoiceError>;
 }
 
-/// Stop bookkeeping, the same idea as the `Gate` behind `SystemTts`: every
-/// `stop` bumps the generation, and `speak` only goes on while the generation
-/// it saw on entry is still current.
+/// Stop bookkeeping, the same contract as the `Gate` behind `SystemTts`:
+/// each `speak` registers its own stop flag when it is entered, so a `stop`
+/// (or a newer `speak`) after that always wins, while a `stop` before it is
+/// not remembered.
 #[derive(Default)]
 struct StopState {
-    generation: u64,
-    /// Stop flags of the utterances being played right now.
-    playing: Vec<Arc<AtomicBool>>,
+    /// Stop flags of the utterances being made or played right now.
+    active: Vec<Arc<AtomicBool>>,
 }
 
 /// Text to speech with the Kokoro model.
@@ -98,6 +159,7 @@ impl KokoroTts {
     /// Loads the model from `dir` and plays through the default output device.
     /// This takes a few seconds; call it off the user interface thread.
     pub fn new(dir: &Path, voice: i32) -> Result<Self, VoiceError> {
+        check_voice(voice)?;
         let files = kokoro_files(dir).map_err(VoiceError::NotSetUp)?;
         let known = known_words(&files.lexicons)?;
         let synth = SherpaSynthesizer::load(&files)?;
@@ -121,13 +183,36 @@ impl KokoroTts {
         Self { known, ..self }
     }
 
-    /// Chooses the speaker for the next `speak`.
-    pub fn set_voice(&self, speaker: i32) {
+    /// Chooses the speaker for the next `speak`. Only Heart (3), Adam (11) and
+    /// Emma (21) are accepted; anything else is refused and changes nothing.
+    pub fn set_voice(&self, speaker: i32) -> Result<(), VoiceError> {
+        check_voice(speaker)?;
         self.voice.store(speaker, Ordering::SeqCst);
+        Ok(())
     }
 
     fn state(&self) -> MutexGuard<'_, StopState> {
         lock(&self.state)
+    }
+}
+
+impl KokoroTts {
+    /// Makes and plays one utterance; returns early once `stop` is set.
+    fn utter(&self, text: &str, stop: &Arc<AtomicBool>) -> Result<(), VoiceError> {
+        let speaker = self.voice.load(Ordering::SeqCst);
+        let made = if self.known.is_empty() {
+            self.synth.synthesize(text, speaker, stop)
+        } else {
+            self.synth
+                .synthesize(&fill_lexicon_gaps(text, &self.known), speaker, stop)
+        };
+        // A stop that landed while the audio was being made wins, even over
+        // an error the cancelled engine may report.
+        if stop.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        let (samples, rate) = made?;
+        self.player.play(&samples, rate, stop)
     }
 }
 
@@ -136,35 +221,24 @@ impl TtsEngine for KokoroTts {
         if text.trim().is_empty() {
             return Ok(());
         }
-        let generation = self.state().generation;
-        let speaker = self.voice.load(Ordering::SeqCst);
-        let (samples, rate) = if self.known.is_empty() {
-            self.synth.synthesize(text, speaker)?
-        } else {
-            let filled = fill_lexicon_gaps(text, &self.known);
-            self.synth.synthesize(&filled, speaker)?
-        };
-        let flag = {
+        let stop = Arc::new(AtomicBool::new(false));
+        {
             let mut state = self.state();
-            // A stop that landed while the audio was being made wins.
-            if state.generation != generation {
-                return Ok(());
+            // A new reply interrupts any earlier one instead of overlapping.
+            for earlier in &state.active {
+                earlier.store(true, Ordering::SeqCst);
             }
-            let flag = Arc::new(AtomicBool::new(false));
-            state.playing.push(Arc::clone(&flag));
-            flag
-        };
-        let result = self.player.play(&samples, rate, &flag);
+            state.active.push(Arc::clone(&stop));
+        }
+        let result = self.utter(text, &stop);
         self.state()
-            .playing
-            .retain(|other| !Arc::ptr_eq(other, &flag));
+            .active
+            .retain(|other| !Arc::ptr_eq(other, &stop));
         result
     }
 
     fn stop(&self) {
-        let mut state = self.state();
-        state.generation += 1;
-        for flag in &state.playing {
+        for flag in &self.state().active {
             flag.store(true, Ordering::SeqCst);
         }
     }
@@ -239,7 +313,12 @@ impl SherpaSynthesizer {
 }
 
 impl Synthesizer for SherpaSynthesizer {
-    fn synthesize(&self, text: &str, speaker: i32) -> Result<(Vec<f32>, u32), VoiceError> {
+    fn synthesize(
+        &self,
+        text: &str,
+        speaker: i32,
+        cancel: &Arc<AtomicBool>,
+    ) -> Result<(Vec<f32>, u32), VoiceError> {
         // The C interface can't take a NUL character inside the text.
         let text: String = text.chars().filter(|c| *c != '\0').collect();
         let config = GenerationConfig {
@@ -249,7 +328,7 @@ impl Synthesizer for SherpaSynthesizer {
         };
         let audio = self
             .tts
-            .generate_with_config(&text, &config, None::<fn(&[f32], f32) -> bool>)
+            .generate_with_config(&text, &config, Some(keep_going(Arc::clone(cancel))))
             .ok_or_else(|| VoiceError::Speech("The natural voice couldn't read that.".into()))?;
         let rate = u32::try_from(audio.sample_rate())
             .ok()
@@ -257,6 +336,13 @@ impl Synthesizer for SherpaSynthesizer {
             .ok_or_else(|| VoiceError::Speech("The natural voice gave no sample rate.".into()))?;
         Ok((audio.samples().to_vec(), rate))
     }
+}
+
+/// The progress callback handed to sherpa-onnx: it asks the engine to stop
+/// once `cancel` is set. It runs inside native code, so it must never panic;
+/// an atomic load can't.
+fn keep_going(cancel: Arc<AtomicBool>) -> impl FnMut(&[f32], f32) -> bool + 'static {
+    move |_samples: &[f32], _progress: f32| !cancel.load(Ordering::SeqCst)
 }
 
 /// Converts mono samples at `from` Hz to interleaved frames for a device
@@ -432,16 +518,32 @@ mod tests {
     struct FakeSynth {
         log: Arc<SynthLog>,
         delay: Duration,
+        /// Works for up to 5 s, giving up as soon as it is cancelled.
+        cancellable: bool,
     }
 
     impl Synthesizer for FakeSynth {
-        fn synthesize(&self, text: &str, speaker: i32) -> Result<(Vec<f32>, u32), VoiceError> {
+        fn synthesize(
+            &self,
+            text: &str,
+            speaker: i32,
+            cancel: &Arc<AtomicBool>,
+        ) -> Result<(Vec<f32>, u32), VoiceError> {
             self.log
                 .calls
                 .lock()
                 .unwrap()
                 .push((text.to_string(), speaker));
-            std::thread::sleep(self.delay);
+            if self.cancellable {
+                for _ in 0..500 {
+                    if cancel.load(Ordering::SeqCst) {
+                        return Ok((Vec::new(), 24_000));
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            } else {
+                std::thread::sleep(self.delay);
+            }
             Ok((vec![0.25; 10], 24_000))
         }
     }
@@ -479,12 +581,21 @@ mod tests {
     }
 
     fn engine(delay: Duration, endless: bool) -> (Arc<KokoroTts>, Arc<SynthLog>, Arc<PlayLog>) {
+        engine_with(delay, false, endless)
+    }
+
+    fn engine_with(
+        delay: Duration,
+        cancellable: bool,
+        endless: bool,
+    ) -> (Arc<KokoroTts>, Arc<SynthLog>, Arc<PlayLog>) {
         let synth_log = Arc::new(SynthLog::default());
         let play_log = Arc::new(PlayLog::default());
         let tts = KokoroTts::with_parts(
             Box::new(FakeSynth {
                 log: Arc::clone(&synth_log),
                 delay,
+                cancellable,
             }),
             Box::new(FakePlayer {
                 log: Arc::clone(&play_log),
@@ -585,6 +696,84 @@ mod tests {
     }
 
     #[test]
+    fn stop_ends_a_long_synthesis_quickly() {
+        let (tts, synth, player) = engine_with(Duration::ZERO, true, false);
+        let speaker = Arc::clone(&tts);
+        let handle = std::thread::spawn(move || speaker.speak("A very long reply."));
+        wait_until(|| !synth.calls.lock().unwrap().is_empty());
+        let stopped = Instant::now();
+        tts.stop();
+        handle.join().unwrap().unwrap();
+        assert!(
+            stopped.elapsed() < Duration::from_secs(1),
+            "{:?}",
+            stopped.elapsed()
+        );
+        assert!(player.plays.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_new_speak_interrupts_one_that_is_playing() {
+        let (tts, _synth, player) = engine(Duration::ZERO, true);
+        let first = Arc::clone(&tts);
+        let first = std::thread::spawn(move || first.speak("First."));
+        wait_until(|| player.plays.lock().unwrap().len() == 1);
+        let second = Arc::clone(&tts);
+        let second = std::thread::spawn(move || second.speak("Second."));
+        wait_until(|| first.is_finished());
+        first.join().unwrap().unwrap();
+        assert!(player.saw_stop.load(Ordering::SeqCst));
+        wait_until(|| player.plays.lock().unwrap().len() == 2);
+        tts.stop();
+        second.join().unwrap().unwrap();
+    }
+
+    #[test]
+    fn a_new_speak_cancels_one_still_being_made() {
+        let (tts, synth, player) = engine_with(Duration::ZERO, true, false);
+        let first = Arc::clone(&tts);
+        let first = std::thread::spawn(move || first.speak("First."));
+        wait_until(|| synth.calls.lock().unwrap().len() == 1);
+        let second = Arc::clone(&tts);
+        let second = std::thread::spawn(move || second.speak("Second."));
+        wait_until(|| first.is_finished());
+        first.join().unwrap().unwrap();
+        wait_until(|| synth.calls.lock().unwrap().len() == 2);
+        tts.stop();
+        second.join().unwrap().unwrap();
+        assert!(player.plays.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn set_voice_rejects_unknown_speakers() {
+        let (tts, synth, _player) = engine(Duration::ZERO, false);
+        tts.set_voice(21).unwrap();
+        for bad in [0, 4, -1, 99] {
+            match tts.set_voice(bad) {
+                Err(VoiceError::Speech(message)) => {
+                    assert!(message.contains("isn't one of Milo's voices"), "{message}")
+                }
+                other => panic!("expected an error for {bad}, got {other:?}"),
+            }
+        }
+        tts.speak("Hi.").unwrap();
+        assert_eq!(synth.calls.lock().unwrap()[0].1, 21);
+    }
+
+    #[test]
+    fn new_rejects_an_unknown_voice_before_loading_anything() {
+        let dir = tempfile::tempdir().unwrap();
+        write_model_files(dir.path());
+        match KokoroTts::new(dir.path(), 7) {
+            Err(VoiceError::Speech(message)) => {
+                assert!(message.contains("isn't one of Milo's voices"), "{message}")
+            }
+            Err(other) => panic!("unexpected error: {other}"),
+            Ok(_) => panic!("expected an error"),
+        }
+    }
+
+    #[test]
     fn stop_before_speak_is_entered_is_not_remembered() {
         let (tts, _synth, player) = engine(Duration::ZERO, false);
         tts.stop();
@@ -595,9 +784,9 @@ mod tests {
     #[test]
     fn set_voice_changes_the_speaker() {
         let (tts, synth, _player) = engine(Duration::ZERO, false);
-        tts.set_voice(21);
+        tts.set_voice(21).unwrap();
         tts.speak("Hi.").unwrap();
-        tts.set_voice(11);
+        tts.set_voice(11).unwrap();
         tts.speak("Hi.").unwrap();
         let speakers: Vec<i32> = synth.calls.lock().unwrap().iter().map(|c| c.1).collect();
         assert_eq!(speakers, vec![21, 11]);
@@ -616,18 +805,76 @@ mod tests {
         assert!(!error.contains("lexicon-us-en.txt"), "{error}");
     }
 
+    /// Writes files of the pinned sizes (contents are zeros) and small lexicons.
+    fn write_model_files(dir: &Path) {
+        for (name, size) in [
+            ("model.int8.onnx", 114_202_993),
+            ("voices.bin", 28_200_960),
+            ("tokens.txt", 687),
+        ] {
+            let file = std::fs::File::create(dir.join(name)).unwrap();
+            file.set_len(size).unwrap();
+        }
+        for name in ["lexicon-us-en.txt", "lexicon-gb-en.txt"] {
+            std::fs::write(dir.join(name), "open \u{2C8} O p n\n").unwrap();
+        }
+    }
+
+    #[test]
+    fn kokoro_files_rejects_wrongly_sized_files() {
+        let dir = tempfile::tempdir().unwrap();
+        write_model_files(dir.path());
+        std::fs::File::create(dir.path().join("model.int8.onnx"))
+            .unwrap()
+            .set_len(50_000_000)
+            .unwrap();
+        std::fs::write(dir.path().join("tokens.txt"), b"x").unwrap();
+        let error = kokoro_files(dir.path()).unwrap_err();
+        assert!(
+            error.contains("model.int8.onnx") && error.contains("tokens.txt"),
+            "{error}"
+        );
+        assert!(
+            error.contains("wrong size (damaged or incomplete download)"),
+            "{error}"
+        );
+        assert!(!error.contains("voices.bin"), "{error}");
+    }
+
+    #[test]
+    fn kokoro_files_rejects_an_empty_lexicon() {
+        let dir = tempfile::tempdir().unwrap();
+        write_model_files(dir.path());
+        std::fs::write(dir.path().join("lexicon-gb-en.txt"), b"").unwrap();
+        let error = kokoro_files(dir.path()).unwrap_err();
+        assert!(error.contains("lexicon-gb-en.txt"), "{error}");
+        assert!(error.contains("empty"), "{error}");
+        assert!(!error.contains("lexicon-us-en.txt"), "{error}");
+    }
+
+    #[test]
+    fn kokoro_files_refuses_a_folder_with_a_comma() {
+        let dir = tempfile::tempdir().unwrap();
+        let comma = dir.path().join("my,voice");
+        std::fs::create_dir(&comma).unwrap();
+        write_model_files(&comma);
+        let error = kokoro_files(&comma).unwrap_err();
+        assert!(error.contains("comma"), "{error}");
+    }
+
+    #[test]
+    fn kokoro_files_reports_an_absolute_folder() {
+        let error = kokoro_files(Path::new("no-such-voice-folder")).unwrap_err();
+        let absolute = std::env::current_dir()
+            .unwrap()
+            .join("no-such-voice-folder");
+        assert!(error.contains(&absolute.display().to_string()), "{error}");
+    }
+
     #[test]
     fn kokoro_files_finds_all_files() {
         let dir = tempfile::tempdir().unwrap();
-        for name in [
-            "model.int8.onnx",
-            "voices.bin",
-            "tokens.txt",
-            "lexicon-us-en.txt",
-            "lexicon-gb-en.txt",
-        ] {
-            std::fs::write(dir.path().join(name), b"x").unwrap();
-        }
+        write_model_files(dir.path());
         let files = kokoro_files(dir.path()).unwrap();
         assert_eq!(files.model, dir.path().join("model.int8.onnx"));
         assert_eq!(files.voices, dir.path().join("voices.bin"));
@@ -769,7 +1016,8 @@ mod tests {
         let synth = SherpaSynthesizer::load(&files).unwrap();
         eprintln!("model loaded in {:.2} s", started.elapsed().as_secs_f64());
         let started = Instant::now();
-        let (first, rate) = synth.synthesize("Hello, I'm Milo.", 3).unwrap();
+        let go = Arc::new(AtomicBool::new(false));
+        let (first, rate) = synth.synthesize("Hello, I'm Milo.", 3, &go).unwrap();
         eprintln!(
             "first sentence: {:.2} s for {:.2} s of audio at {rate} Hz",
             started.elapsed().as_secs_f64(),
@@ -806,7 +1054,7 @@ mod tests {
             eprintln!("{phrase:?} -> {filled:?} (missing before {before:?}, after {after:?})");
             still_unknown.extend(after);
             let started = Instant::now();
-            let (samples, rate) = synth.synthesize(&filled, 3).unwrap();
+            let (samples, rate) = synth.synthesize(&filled, 3, &go).unwrap();
             eprintln!(
                 "  made in {:.2} s for {:.2} s of audio",
                 started.elapsed().as_secs_f64(),
@@ -820,7 +1068,7 @@ mod tests {
         let text = fill_lexicon_gaps("I opened your notes and saved the file for you.", &known);
         for speaker in [3, 11, 21] {
             let started = Instant::now();
-            let (samples, rate) = synth.synthesize(&text, speaker).unwrap();
+            let (samples, rate) = synth.synthesize(&text, speaker, &go).unwrap();
             eprintln!(
                 "speaker {speaker}: {:.2} s for {:.2} s of audio",
                 started.elapsed().as_secs_f64(),
@@ -829,6 +1077,32 @@ mod tests {
             assert!(samples.len() > rate as usize, "under a second of audio");
             assert!(samples.iter().any(|s| s.abs() > 0.01), "only silence");
         }
+        // A stop must end a long synthesis soon (sherpa checks once per
+        // sentence it has made).
+        let long = "This is the first sentence of a long reply. ".repeat(6);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let canceller = Arc::clone(&cancel);
+        let started = Instant::now();
+        let timer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            canceller.store(true, Ordering::SeqCst);
+        });
+        let _ = synth.synthesize(&long, 3, &cancel);
+        timer.join().unwrap();
+        let took = started.elapsed();
+        eprintln!(
+            "long synthesis cancelled at 0.30 s returned after {:.2} s",
+            took.as_secs_f64()
+        );
+        let started = Instant::now();
+        let (full, rate) = synth.synthesize(&long, 3, &go).unwrap();
+        eprintln!(
+            "the same text uncancelled: {:.2} s for {:.2} s of audio",
+            started.elapsed().as_secs_f64(),
+            full.len() as f64 / f64::from(rate)
+        );
+        assert!(took < started.elapsed(), "cancelling did not shorten it");
+
         if std::env::var_os("MILO_KOKORO_SILENT").is_some() {
             return;
         }

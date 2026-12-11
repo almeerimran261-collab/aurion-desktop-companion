@@ -103,7 +103,12 @@ fn fill_word(word: &str, known: &HashSet<String>) -> String {
     if let Some(stem) = stems(&lower).into_iter().find(|stem| known.contains(stem)) {
         return match_case(word, &stem);
     }
-    match RESPELL.iter().find(|(written, _)| *written == lower) {
+    // "PDF's" is respelled like "PDF" (the 's is dropped, as for stems).
+    let base = lower.strip_suffix("'s").unwrap_or(&lower);
+    match RESPELL
+        .iter()
+        .find(|(written, _)| *written == lower || *written == base)
+    {
         Some((_, spoken)) => (*spoken).to_string(),
         None => word.to_string(),
     }
@@ -253,6 +258,8 @@ mod tests {
         assert_eq!(fill_lexicon_gaps("URL", &k), "U R L");
         assert_eq!(fill_lexicon_gaps("Ctrl", &k), "control");
         assert_eq!(fill_lexicon_gaps("exe", &k), "E X E");
+        assert_eq!(fill_lexicon_gaps("PDF's", &k), "P D F");
+        assert_eq!(fill_lexicon_gaps("GitHub\u{2019}s", &k), "git hub");
     }
 
     #[test]

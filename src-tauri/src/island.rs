@@ -1,6 +1,6 @@
 //! Placement and sizing rules for the island window, plus the Tauri glue that applies them.
 
-use tauri::{AppHandle, Manager, Monitor, PhysicalPosition};
+use tauri::{AppHandle, Manager, Monitor, PhysicalPosition, WebviewWindow};
 
 /// A rectangle in physical pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -64,12 +64,13 @@ pub fn clamp_height(requested: f64, work_area_height: u32, scale: f64) -> f64 {
     requested.min(max).max(MIN_HEIGHT)
 }
 
-/// Where the island goes: top centre of the work area holding the pointer.
-fn target(pointer: (i32, i32), work_areas: &[Rect], window_width: u32, gap: u32) -> (i32, i32) {
-    match work_areas.get(monitor_index_for_pointer(pointer, work_areas)) {
-        Some(area) => island_position(*area, window_width, gap),
-        None => (0, 0),
-    }
+/// Top-left for the island on a monitor whose work area is `area`, at `scale`.
+fn position_on(area: Rect, scale: f64) -> (i32, i32) {
+    island_position(
+        area,
+        (WIDTH * scale).round() as u32,
+        (TOP_GAP * scale).round() as u32,
+    )
 }
 
 fn work_rect(monitor: &Monitor) -> Rect {
@@ -102,26 +103,15 @@ pub fn place(app: &AppHandle) {
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
-    let Some(monitor) = monitor_for_pointer(app) else {
-        return;
-    };
-    let scale = monitor.scale_factor();
-    let (x, y) = target(
-        // Place on the monitor chosen above, whatever the pointer said.
-        centre_of(&monitor),
-        &[work_rect(&monitor)],
-        (WIDTH * scale).round() as u32,
-        (TOP_GAP * scale).round() as u32,
-    );
-    let _ = window.set_position(PhysicalPosition::new(x, y));
+    if let Some(monitor) = monitor_for_pointer(app) {
+        place_on(&window, &monitor);
+    }
 }
 
-fn centre_of(monitor: &Monitor) -> (i32, i32) {
-    let area = work_rect(monitor);
-    (
-        area.x + (area.width / 2) as i32,
-        area.y + (area.height / 2) as i32,
-    )
+/// Put the window at the top centre of `monitor`'s work area.
+fn place_on(window: &WebviewWindow, monitor: &Monitor) {
+    let (x, y) = position_on(work_rect(monitor), monitor.scale_factor());
+    let _ = window.set_position(PhysicalPosition::new(x, y));
 }
 
 /// The single way to bring Milo up: place, unminimize, show, best-effort focus.
@@ -137,16 +127,23 @@ pub fn show(app: &AppHandle) {
     let _ = window.set_focus();
 }
 
-/// Set the island's height (logical pixels, clamped) and re-place it. Does nothing while
-/// the window is hidden.
+/// Set the island's height (logical pixels, clamped) and re-place it on the screen it is
+/// already on: the pointer decides the screen only when the island is summoned. Does
+/// nothing while the window is hidden or minimized.
 pub fn resize(app: &AppHandle, height: f64) {
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
-    if !window.is_visible().unwrap_or(false) {
+    let seen = window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(false);
+    if !seen {
         return;
     }
-    let Some(monitor) = monitor_for_pointer(app) else {
+    let Some(monitor) = window
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| monitor_for_pointer(app))
+    else {
         return;
     };
     let clamped = clamp_height(
@@ -155,7 +152,7 @@ pub fn resize(app: &AppHandle, height: f64) {
         monitor.scale_factor(),
     );
     let _ = window.set_size(tauri::LogicalSize::new(WIDTH, clamped));
-    place(app);
+    place_on(&window, &monitor);
 }
 
 #[cfg(test)]
@@ -219,20 +216,16 @@ mod tests {
     }
 
     #[test]
-    fn target_uses_the_monitor_under_the_pointer() {
-        let areas = [r(0, 0, 1920, 1040), r(-1920, 0, 1920, 1040)];
-        let (x, y) = target((-100, 500), &areas, 400, 12);
-        assert_eq!((x, y), (-1160, 12));
-        assert!((-1920..0).contains(&x));
+    fn position_on_scales_width_and_gap_and_keeps_the_origin() {
+        // 400 and 12 logical pixels become 600 and 18 at 150 percent.
+        let area = r(-2880, 40, 2880, 1560);
+        assert_eq!(position_on(area, 1.5), (-2880 + (2880 - 600) / 2, 58));
     }
 
     #[test]
-    fn target_for_a_single_monitor_matches_island_position() {
+    fn position_on_a_plain_monitor_matches_island_position() {
         let area = r(0, 0, 1920, 1040);
-        assert_eq!(
-            target((10, 10), &[area], 400, 12),
-            island_position(area, 400, 12)
-        );
+        assert_eq!(position_on(area, 1.0), island_position(area, 400, 12));
     }
 
     #[test]

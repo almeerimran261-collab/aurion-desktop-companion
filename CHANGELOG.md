@@ -5,11 +5,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/); versions follow 
 ## [Unreleased]
 
 ### Changed
+- **Breaking:** easier commands. Anything that passes the safety check now opens at once, whether typed, spoken or suggested by the cloud model. Milo asks **Yes** or **No** only for installed apps it recognises, by name or program file, as: command windows and shells (including WSL and the Linux distributions Ubuntu, Debian, Kali, Fedora, openSUSE, Oracle Linux and Arch Linux), interpreters such as Python and Node, system tools, shortcuts to scripts (`.bat`, `.cmd`, `.ps1`, `.vbs`, `.js`, `.jse`, `.wsf`, `.wsh`, `.hta`, `.py`, `.pyw`, `.jar`, `.reg`, `.msc`, `.cpl`), installers and uninstallers. Apps added in Settings and the built-ins never ask. A misheard or wrongly guessed request therefore opens immediately, including a web address or allowed file the cloud model chose. The ask-first list is a block list and cannot be complete: some tools may open without asking on any Windows, more so in other languages, as the name rules are English. Esc or Cancel still stops a typed, spoken or suggested command before Milo starts opening it; only a launch already starting cannot be cancelled. A suggestion's result ends "(suggested by Groq)".
+- You can open installed apps by name, without adding them in Settings. A name matching several is answered with up to five of them and nothing opens. Their names are not sent to the cloud model; the audit log records what was opened and, for an ambiguous name, only a count.
+- Drive phrases (`open D drive`, `open the D drive`, `open drive D`, `open D:`, `open D:\`, `open the D: drive`) and `open this pc` / `open my computer` work without the cloud. A bare letter (`open D`) is still an app name. A spoken "open D:" keeps its colon.
+- `open file explorer` and `open explorer` open the installed app File Explorer; `open file <path>` is unchanged.
+- Typed or spoken names with a dot and no spaces, such as `paint.net`, are still treated as web addresses. A folder or file whose real location is a network share (a mapped network drive, or a link to a share) is refused like a `\\server\share` path.
+- Audit entries for actions run without a question have the decision `auto`.
+- Keyboard shortcuts are unchanged.
 - The project is now called **Milo** (it was AURION). The data folder is now `%APPDATA%\dev.milo.desktop`. On first start Milo copies your settings, audit log and voice files from the old folder and moves your saved Groq key. See "Coming from AURION" in the README.
 
 ### Added
 - Milestone 4: an optional cloud language model (Groq), off by default. A sentence the built-in commands can't handle can be answered in words or turned into one suggested action.
-- Suggestions pass the same safety check as typed commands and run only after you click **Yes**. The question (state `Confirming`) is dropped on No, Esc, a new command, push-to-talk, hiding or minimizing the window, turning cloud use off, or after 60 seconds.
+- Suggestions pass the same safety check as typed commands (when they open at once and when Milo asks first is under "Changed" above). A question (state `Confirming`) is dropped on No, Esc, a new command, push-to-talk, hiding or minimizing the window, turning cloud use off (for a suggestion), or after 60 seconds.
 - Suggestions can name Desktop, Documents, Downloads, Pictures, Music, Videos or something inside them.
 - Settings: a "Use cloud model (Groq)" switch, saving and deleting the API key (kept in Windows Credential Manager), and "Clear chat". Settings says "Click Save to apply." while the switch is not saved, and "Cloud use is on but no key is saved, so nothing is sent." when that is the case. Turning cloud use off takes effect even if the rest of the save fails.
 - With cloud use on but no usable key, nothing is sent and the message says why (no key saved, or the key could not be read). Built-in commands never read the key.

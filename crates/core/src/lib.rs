@@ -9,5 +9,5 @@ pub mod state;
 pub use cloud::CONFIRM_TIMEOUT;
 pub use fallback::{needs_model, suggested_intent};
 pub use known_folders::KnownFolders;
-pub use pipeline::{Assistant, EventSink};
+pub use pipeline::{AppLister, Assistant, EventSink};
 pub use state::{StateInput, StateMachine, TransitionError};

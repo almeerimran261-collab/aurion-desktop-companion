@@ -7,21 +7,37 @@
 //! Voice commands (`submit_voice`) are untrusted text exactly like typed ones: they go
 //! through the same router, safety check, actions and audit log. Only voice commands are
 //! spoken back.
+//!
+//! A validated action runs at once, unless `safety::needs_confirmation` says it is a system
+//! tool or an installer: then it is put to the user as a question, however it arrived.
+//!
+//! The installed-app list is kept beside the Settings config and added to it for each
+//! command, so changing Settings never loses it. It is only read through the lister, with no
+//! lock held, and is never logged, sent or stored.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, RwLock};
+use std::io;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use actions::OsAdapter;
-use contracts::{ActionResult, AssistantEvent, AssistantState, Intent};
-use safety::{AuditEntry, AuditLog, SafetyConfig, Source};
+use contracts::{ActionResult, AssistantEvent, AssistantState, InstalledApp, Intent};
+use safety::{AuditEntry, AuditLog, SafetyConfig, SafetyError, Source};
 use voice::TtsEngine;
 
 use crate::cloud::{Cloud, Pending, CONFIRM_TIMEOUT};
 use crate::fallback::is_lone_reply;
 use crate::state::{StateInput, StateMachine, TransitionError};
 
+/// Reads the installed-app list. It may block for a moment; it is never called with a lock
+/// held.
+pub type AppLister = Box<dyn Fn() -> io::Result<Vec<InstalledApp>> + Send + Sync>;
+
 const AUDIT_INPUT_MAX_CHARS: usize = 1000;
+/// The audit decision of an action that ran without a question.
+pub(crate) const RUN_AT_ONCE: &str = "auto";
+/// A typed or spoken command cancelled before it ran or its question was shown.
+pub(crate) const CANCELLED_MESSAGE: &str = "Cancelled, so nothing was opened.";
 const BUSY_MESSAGE: &str = "I'm busy with another command. Try again in a moment.";
 const NOT_LISTENING_MESSAGE: &str = "I'm not listening. Hold the talk key and try again.";
 /// A typed "yes" or "no" that dropped an open question: only the buttons answer one.
@@ -35,7 +51,8 @@ pub type EventSink = Box<dyn Fn(AssistantEvent) + Send + Sync>;
 /// that was cancelled while it ran can never change the state of (or emit a result for) a
 /// command started after the cancel.
 ///
-/// `pending` is the open question while (and only while) the state is `Confirming`: every
+/// `pending` is the open question (about a typed, spoken or suggested system tool) while
+/// (and only while) the state is `Confirming`: every
 /// way out of `Confirming` takes it under the same lock. Settling a question (Yes, No, a
 /// drop) does not bump the generation, so once the suggesting command has asked, it must
 /// make no further `transition_if_owner` call: it would still look like the owner.
@@ -62,11 +79,34 @@ impl Inner {
         let change = step(&mut self.machine, StateInput::Cancel).ok()?;
         Some((pending, change))
     }
+
+    /// As `drop_question`, but only for a question about a cloud suggestion.
+    pub(crate) fn drop_cloud_question(&mut self) -> Option<(Pending, Change)> {
+        if !self.pending.as_ref().is_some_and(Pending::is_suggestion) {
+            return None;
+        }
+        self.drop_question()
+    }
+}
+
+/// The last installed-app list read, and how the newest reading went.
+#[derive(Default)]
+struct Apps {
+    list: Arc<Vec<InstalledApp>>,
+    /// The newest reading failed: `list` is what an earlier one found, if any.
+    unreadable: bool,
+    /// The reading `list` and `unreadable` come from. A slower, older reading never
+    /// overwrites a newer one.
+    reading: u64,
 }
 
 pub struct Assistant {
     inner: Mutex<Inner>,
     config: RwLock<SafetyConfig>,
+    apps: RwLock<Apps>,
+    app_lister: Option<AppLister>,
+    /// The number the next reading of the list gets.
+    next_reading: AtomicU64,
     pub(crate) os: Box<dyn OsAdapter + Send + Sync>,
     audit: AuditLog,
     pub(crate) emit: EventSink,
@@ -98,6 +138,9 @@ impl Assistant {
                 next_id: 1,
             }),
             config: RwLock::new(config),
+            apps: RwLock::default(),
+            app_lister: None,
+            next_reading: AtomicU64::new(1),
             os,
             audit,
             emit,
@@ -120,13 +163,45 @@ impl Assistant {
         self.speak_replies.store(on, Ordering::SeqCst);
     }
 
+    /// How to read the installed-app list. Nothing is read until `refresh_apps`, or until a
+    /// command names an app that is not known.
+    pub fn with_app_lister(mut self, lister: AppLister) -> Self {
+        self.app_lister = Some(lister);
+        self
+    }
+
+    /// Read the installed-app list again and keep it for the next commands. No lock is held
+    /// while it is read, so commands and `cancel` go on meanwhile. If the reading fails, the
+    /// list read before is kept. Does nothing without a lister.
+    pub fn refresh_apps(&self) {
+        let Some(lister) = &self.app_lister else {
+            return;
+        };
+        let reading = self.next_reading.fetch_add(1, Ordering::SeqCst);
+        let listed = lister();
+        let mut apps = self.apps.write().unwrap_or_else(PoisonError::into_inner);
+        if reading < apps.reading {
+            return;
+        }
+        apps.reading = reading;
+        match listed {
+            Ok(list) => {
+                apps.list = Arc::new(list);
+                apps.unreadable = false;
+            }
+            // Only the error: the list itself is never logged.
+            Err(err) => {
+                eprintln!("milo: could not read the installed apps: {err}");
+                apps.unreadable = true;
+            }
+        }
+    }
+
     /// Replace the allowlist. Takes effect from the next command; a command already running
-    /// keeps the config it started with.
+    /// keeps the config it started with. The installed-app list is kept: whatever
+    /// `config.installed` holds is ignored.
     pub fn set_config(&self, config: SafetyConfig) {
-        *self
-            .config
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = config;
+        *self.config.write().unwrap_or_else(PoisonError::into_inner) = config;
     }
 
     pub fn state(&self) -> AssistantState {
@@ -300,14 +375,45 @@ impl Assistant {
             self.record_audit(text, &intent, &result);
             return self.finish(generation, &intent, result, voice);
         }
+        // A newly installed app works without a restart. Before the cloud is considered, so
+        // an app on this PC is never sent.
+        self.reread_if_unknown(&intent);
         let result = match self.model_for(&intent) {
             Some(Ok(model)) => return self.ask_model(model, text, &intent, generation, voice),
             // The model would have been asked, but no usable key is saved: nothing is sent.
             Some(Err(reason)) => ActionResult::Failed { reason },
-            None => self.run(&intent),
+            None => return self.run(text, &intent, generation, voice),
         };
         self.record_audit(text, &intent, &result);
         self.finish(generation, &intent, result, voice)
+    }
+
+    /// Read the installed-app list once more if `intent` names an app found nowhere.
+    fn reread_if_unknown(&self, intent: &Intent) {
+        if self.app_lister.is_none() || !matches!(intent, Intent::OpenApp { .. }) {
+            return;
+        }
+        if let Err(SafetyError::UnknownApp(_)) = safety::validate(intent, &self.current_config()) {
+            self.refresh_apps();
+        }
+    }
+
+    /// What to tell the user about a refusal. An unknown app is not called missing when the
+    /// installed-app list could not be read.
+    pub(crate) fn refusal(&self, err: SafetyError) -> String {
+        match err {
+            SafetyError::UnknownApp(name) if self.apps_unreadable() => {
+                format!("I couldn't read your installed apps, so I can't open \"{name}\".")
+            }
+            err => err.to_string(),
+        }
+    }
+
+    fn apps_unreadable(&self) -> bool {
+        self.apps
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .unreadable
     }
 
     /// Speak the reply to a voice command, then move the state on and announce the result.
@@ -323,7 +429,7 @@ impl Assistant {
             (_, ActionResult::Ok { .. } | ActionResult::Answer { .. }) => {
                 StateInput::ActionSucceeded
             }
-            // `run` never returns `NeedsConfirmation`; if it did, nothing ran, so not success.
+            // A question never finishes its command; if one did, nothing ran, so not success.
             (_, ActionResult::Failed { .. } | ActionResult::NeedsConfirmation) => {
                 StateInput::ActionFailed
             }
@@ -391,28 +497,65 @@ impl Assistant {
         rejected
     }
 
+    /// The Settings config with the installed-app list last read.
     pub(crate) fn current_config(&self) -> SafetyConfig {
-        self.config
+        let mut config = self
+            .config
             .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        config.installed = Arc::clone(
+            &self
+                .apps
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .list,
+        );
+        config
     }
 
-    fn run(&self, intent: &Intent) -> ActionResult {
-        match intent {
-            Intent::Cancel => ActionResult::Ok {
-                message: "Cancelled.".into(),
-            },
-            Intent::Unknown { .. } => ActionResult::Failed {
-                reason: NOT_UNDERSTOOD_MESSAGE.into(),
-            },
+    /// Handle a command the rules understood (or could not) without the model: run it at
+    /// once, ask about it, or say why not. No lock is held while the action runs.
+    fn run(&self, text: &str, intent: &Intent, generation: u64, voice: bool) -> ActionResult {
+        let refused = |reason: String, audited: Option<String>| {
+            let result = ActionResult::Failed { reason };
+            let logged =
+                audited.map_or_else(|| result.clone(), |reason| ActionResult::Failed { reason });
+            self.record_audit(text, intent, &logged);
+            self.finish(generation, intent, result, voice)
+        };
+        let action = match intent {
+            Intent::Cancel => {
+                let result = ActionResult::Ok {
+                    message: "Cancelled.".into(),
+                };
+                self.record_audit(text, intent, &result);
+                return self.finish(generation, intent, result, voice);
+            }
+            Intent::Unknown { .. } => return refused(NOT_UNDERSTOOD_MESSAGE.into(), None),
             _ => match safety::validate(intent, &self.current_config()) {
-                Ok(action) => actions::execute(&action, self.os.as_ref()),
-                Err(err) => ActionResult::Failed {
-                    reason: err.to_string(),
-                },
+                Ok(action) => action,
+                Err(err) => {
+                    let audited = audited_refusal(&err);
+                    return refused(self.refusal(err), audited);
+                }
             },
+        };
+        if safety::needs_confirmation(&action) {
+            return self.ask_about(text, intent, action, generation, voice);
         }
+        // Cancelled before the launch started: nothing runs. A cancel from here on disowns
+        // the command but cannot stop the launch. No lock is held while it runs.
+        if !self.owns(generation) {
+            let dropped = ActionResult::Failed {
+                reason: CANCELLED_MESSAGE.into(),
+            };
+            self.record_audit_from(text, intent, &dropped, Source::Rules, Some("dropped"));
+            return dropped;
+        }
+        let result = actions::execute(&action, self.os.as_ref());
+        self.record_audit_from(text, intent, &result, Source::Rules, Some(RUN_AT_ONCE));
+        self.finish(generation, intent, result, voice)
     }
 
     /// An audit failure is reported on stderr but never hides the action's own result.
@@ -473,6 +616,17 @@ impl Assistant {
 
     pub(crate) fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// What the audit log records instead of a refusal's text, when that text would name
+/// installed apps: only how many matched. `None`: record the text shown.
+pub(crate) fn audited_refusal(err: &SafetyError) -> Option<String> {
+    match err {
+        SafetyError::AmbiguousApp { count, .. } => {
+            Some(format!("Several apps matched ({count}); nothing opened."))
+        }
+        _ => None,
     }
 }
 

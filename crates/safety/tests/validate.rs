@@ -243,6 +243,23 @@ fn cancel_and_unknown_are_unsupported() {
 }
 
 #[test]
+fn this_pc_needs_no_path() {
+    assert_eq!(
+        validate(&Intent::OpenThisPc, &SafetyConfig::default()),
+        Ok(Action::OpenThisPc)
+    );
+}
+
+#[test]
+fn the_system_drive_root_is_a_folder() {
+    let path = format!("{}\\", std::env::var("SystemDrive").unwrap());
+    assert!(matches!(
+        validate(&Intent::OpenFolder { path }, &SafetyConfig::default()),
+        Ok(Action::OpenPath { .. })
+    ));
+}
+
+#[test]
 fn rejects_every_file_type_that_windows_would_run_or_install() {
     let dir = tempfile::tempdir().unwrap();
     for ext in [

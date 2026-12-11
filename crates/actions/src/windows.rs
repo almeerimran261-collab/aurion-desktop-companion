@@ -3,6 +3,7 @@ use std::path::Path;
 use std::process::Command;
 
 use crate::adapter::OsAdapter;
+use crate::installed;
 
 /// Real Windows implementation of [`OsAdapter`].
 #[derive(Debug, Default, Clone, Copy)]
@@ -20,5 +21,13 @@ impl OsAdapter for WindowsAdapter {
 
     fn open_url(&self, url: &str) -> io::Result<()> {
         open::that(url)
+    }
+
+    fn launch_installed(&self, id: &str) -> io::Result<()> {
+        installed::launch_installed(id)
+    }
+
+    fn open_this_pc(&self) -> io::Result<()> {
+        installed::open_this_pc()
     }
 }

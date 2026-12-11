@@ -24,8 +24,8 @@ pub fn needs_model(intent: &Intent, cfg: &SafetyConfig) -> Option<String> {
             return (!raw.is_empty() && !means_cancel(raw) && !is_lone_reply(raw))
                 .then(|| NOT_UNDERSTOOD_MESSAGE.to_string());
         }
-        // Fails only for a name that is neither an app nor a site.
-        Intent::OpenApp { .. } => refusal(),
+        // Only a name found nowhere: a name matching several installed apps is answered here.
+        Intent::OpenApp { .. } => refusal().filter(|err| matches!(err, SafetyError::UnknownApp(_))),
         // A site alias validates, so a refused target is never one.
         Intent::OpenSite { target } => refusal().filter(|err| {
             matches!(err, SafetyError::UnknownSite(_))
@@ -37,7 +37,10 @@ pub fn needs_model(intent: &Intent, cfg: &SafetyConfig) -> Option<String> {
         {
             refusal()
         }
-        Intent::OpenFolder { .. } | Intent::OpenFile { .. } | Intent::Cancel => None,
+        Intent::OpenFolder { .. }
+        | Intent::OpenFile { .. }
+        | Intent::OpenThisPc
+        | Intent::Cancel => None,
     };
     reason.map(|err| err.to_string())
 }
@@ -144,7 +147,9 @@ fn is_hidden(c: char) -> bool {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+    use std::sync::Arc;
 
+    use contracts::InstalledApp;
     use llm::testing::reply;
 
     use super::*;
@@ -199,6 +204,10 @@ mod tests {
             "open folder //server/share",
             "open folder C:",
             r"open file C:\x\setup.exe",
+            "open this pc",
+            "open my computer",
+            // Whether or not there is a Q drive, the answer is local.
+            "open q drive",
         ];
         for sentence in cases {
             assert_eq!(asked(sentence), None, "{sentence}");
@@ -222,6 +231,23 @@ mod tests {
             let refusal = safety::validate(&router::parse(sentence), &cfg).unwrap_err();
             assert_eq!(asked(sentence), Some(refusal.to_string()), "{sentence}");
         }
+    }
+
+    #[test]
+    fn a_name_matching_several_installed_apps_is_not_asked() {
+        let installed = ["Studio One", "Studio Two"].map(|name| InstalledApp {
+            name: name.into(),
+            id: name.into(),
+            target: None,
+            has_arguments: false,
+        });
+        let cfg = SafetyConfig {
+            installed: Arc::new(installed.to_vec()),
+            ..SafetyConfig::default()
+        };
+        assert_eq!(needs_model(&router::parse("open studio"), &cfg), None);
+        assert_eq!(needs_model(&router::parse("open studio one"), &cfg), None);
+        assert!(needs_model(&router::parse("open studio three"), &cfg).is_some());
     }
 
     #[test]

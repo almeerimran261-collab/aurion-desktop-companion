@@ -7,8 +7,8 @@ interface Props {
 }
 
 /**
- * The question before a suggested action runs. Give it `key={confirmation.id}` so a new
- * question starts unanswered with No focused.
+ * The question before an installed system tool or installer is opened, however it was asked
+ * for. Give it `key={confirmation.id}` so a new question starts unanswered with No focused.
  */
 export function ConfirmView({ confirmation, onAnswer }: Props) {
   const [answered, setAnswered] = useState(false);

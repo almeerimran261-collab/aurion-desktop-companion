@@ -468,6 +468,12 @@ mod tests {
         fn open_url(&self, _: &str) -> std::io::Result<()> {
             Ok(())
         }
+        fn launch_installed(&self, _: &str) -> std::io::Result<()> {
+            Ok(())
+        }
+        fn open_this_pc(&self) -> std::io::Result<()> {
+            Ok(())
+        }
     }
 
     struct SilentStt;

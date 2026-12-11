@@ -4,11 +4,11 @@
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
 use actions::OsAdapter;
-use contracts::{ActionResult, AssistantEvent, AssistantState, Confirmation};
+use contracts::{ActionResult, AssistantEvent, AssistantState, Confirmation, InstalledApp};
 use llm::testing::{reply, FakeProvider};
 use llm::{Exchange, KeyStatus, LlmError, LlmReply, ReplyKind};
 use milo_core::{Assistant, KnownFolders};
@@ -28,10 +28,17 @@ const USE_BUTTONS: &str =
 struct MockOs {
     calls: Arc<Mutex<Vec<String>>>,
     fail: bool,
+    /// The assistant, once built: each call records the state it sees, which it could not
+    /// read if the state lock were held during the call.
+    probe: Arc<OnceLock<Weak<Assistant>>>,
+    states: Arc<Mutex<Vec<AssistantState>>>,
 }
 
 impl MockOs {
     fn record(&self, what: String) -> io::Result<()> {
+        if let Some(assistant) = self.probe.get().and_then(Weak::upgrade) {
+            self.states.lock().unwrap().push(assistant.state());
+        }
         self.calls.lock().unwrap().push(what);
         if self.fail {
             Err(io::Error::from(io::ErrorKind::NotFound))
@@ -50,6 +57,12 @@ impl OsAdapter for MockOs {
     }
     fn open_url(&self, url: &str) -> io::Result<()> {
         self.record(format!("open_url {url}"))
+    }
+    fn launch_installed(&self, id: &str) -> io::Result<()> {
+        self.record(format!("launch_installed {id}"))
+    }
+    fn open_this_pc(&self) -> io::Result<()> {
+        self.record("open_this_pc".to_string())
     }
 }
 
@@ -102,8 +115,11 @@ fn fixture_built(
             Box::new(move |event| sink.lock().unwrap().push(event)),
         )
         .with_speaker(Box::new(SharedTts(Arc::clone(&tts))))
-        .with_cloud(Box::new(provider.clone()), folders),
+        .with_cloud(Box::new(provider.clone()), folders)
+        .with_app_lister(Box::new(|| Ok(tools()))),
     ));
+    assistant.refresh_apps();
+    os.probe.set(Arc::downgrade(&assistant)).ok().unwrap();
     Fixture {
         assistant,
         provider,
@@ -123,6 +139,41 @@ fn fixture_with(provider: FakeProvider) -> Fixture {
 
 fn fixture(results: Vec<Result<LlmReply, LlmError>>) -> Fixture {
     fixture_with(FakeProvider::new(results))
+}
+
+const POWERSHELL: &str = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe";
+const TOOL_QUESTION: &str = "Open this system tool?";
+const TOOL_CALL: &str = "launch_installed powershell-id";
+
+fn installed(name: &str, id: &str, target: Option<&str>) -> InstalledApp {
+    InstalledApp {
+        name: name.into(),
+        id: id.into(),
+        target: target.map(PathBuf::from),
+        has_arguments: false,
+    }
+}
+
+/// The installed-app list every fixture reads: three system tools and an ordinary app.
+fn tools() -> Vec<InstalledApp> {
+    vec![
+        installed("Windows PowerShell", "powershell-id", Some(POWERSHELL)),
+        installed(
+            "Command Prompt",
+            "cmd-id",
+            Some(r"C:\Windows\System32\cmd.exe"),
+        ),
+        installed("Git Bash", "gitbash-id", None),
+        installed("Spotify", "SpotifyAB.Spotify", None),
+    ]
+}
+
+fn tool_detail() -> String {
+    format!("Windows PowerShell: {POWERSHELL}")
+}
+
+fn launch_states(f: &Fixture) -> Vec<AssistantState> {
+    f.os.states.lock().unwrap().clone()
 }
 
 fn answer(text: &str) -> Result<LlmReply, LlmError> {
@@ -260,7 +311,9 @@ fn built_in_commands_are_never_asked() {
     );
     assert!(audit_lines(&f.audit_path)
         .iter()
-        .all(|line| line["source"] == "rules" && line["decision"].is_null()));
+        .all(|line| line["source"] == "rules"));
+    // Only the command that ran is marked as run at once.
+    assert_eq!(decisions(&f), ["auto", "", "", "", "", ""]);
 }
 
 #[test]
@@ -281,7 +334,7 @@ fn a_lone_yes_or_no_is_never_sent() {
 #[test]
 fn a_typed_yes_drops_the_question_and_runs_nothing() {
     for text in ["yes", "No.", "Okay", "ok!"] {
-        let f = fixture(vec![suggestion(ReplyKind::OpenApp, "notepad")]);
+        let f = fixture(vec![suggestion(ReplyKind::OpenApp, "powershell")]);
         let question = ask(&f);
 
         let result = f.assistant.submit(text);
@@ -516,25 +569,87 @@ fn fixture_with_documents(
 }
 
 #[test]
-fn a_suggestion_waits_for_yes() {
-    let (f, docs) = fixture_with_documents(
-        vec![suggestion(ReplyKind::OpenFolder, "Documents"), answer("ok")],
+fn a_cloud_suggestion_runs_at_once() {
+    let downloads = tempfile::tempdir().unwrap();
+    let folders = KnownFolders::new(vec![("downloads", downloads.path().to_path_buf())]);
+    let f = fixture_built(
+        FakeProvider::new(vec![
+            suggestion(ReplyKind::OpenFolder, "Downloads"),
+            answer("ok"),
+        ]),
         MockOs::default(),
+        folders,
+        |a| a,
     );
+    f.assistant.set_cloud_enabled(true);
+
+    let result = f.assistant.submit(VAGUE);
+
+    let ActionResult::Ok { message } = &result else {
+        panic!("expected Ok, got {result:?}");
+    };
+    assert!(message.ends_with("(suggested by Groq)"), "{message}");
+    assert_eq!(
+        os_calls(&f),
+        [format!("open_path {}", canonical(downloads.path()))]
+    );
+    assert_eq!(launch_states(&f), [AssistantState::Processing]);
+    assert!(questions(&f.events).is_empty());
+    assert_eq!(f.assistant.state(), AssistantState::Idle);
+    assert_eq!(finished(&f.events), [result]);
+    let lines = audit_lines(&f.audit_path);
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0]["input"], VAGUE);
+    assert_eq!(lines[0]["source"], "cloud");
+    assert_eq!(lines[0]["decision"], "auto");
+    assert_eq!(lines[0]["intent"]["type"], "OpenFolder");
+    assert_eq!(lines[0]["outcome"]["type"], "Ok");
+
+    f.assistant.submit("and then");
+    assert_eq!(history_outcomes(&f.provider), ["opened"]);
+}
+
+#[test]
+fn a_spoken_suggestion_runs_at_once_and_says_so() {
+    let f = fixture(vec![suggestion(ReplyKind::OpenApp, "notepad")]);
+    f.assistant.start_listening().unwrap();
+
+    let result = f.assistant.submit_voice(VAGUE);
+
+    let ActionResult::Ok { message } = &result else {
+        panic!("expected Ok, got {result:?}");
+    };
+    assert!(message.ends_with("(suggested by Groq)"), "{message}");
+    assert_eq!(
+        os_calls(&f),
+        [format!("launch {}", notepad_exe().display())]
+    );
+    assert_eq!(f.tts.spoken(), [voice::speakable(message)]);
+    assert_eq!(f.assistant.state(), AssistantState::Idle);
+    assert_eq!(decisions(&f), ["auto"]);
+}
+
+#[test]
+fn a_system_tool_suggestion_waits_for_yes() {
+    let f = fixture(vec![
+        suggestion(ReplyKind::OpenApp, "powershell"),
+        answer("ok"),
+    ]);
 
     let question = ask(&f);
 
     assert!(os_calls(&f).is_empty());
     assert_eq!(f.assistant.state(), AssistantState::Confirming);
-    assert_eq!(question.question, "Open this folder?");
-    assert_eq!(question.detail, canonical(docs.path()));
+    assert_eq!(question.question, TOOL_QUESTION);
+    assert_eq!(question.detail, tool_detail());
     assert!(finished(&f.events).is_empty(), "nothing has finished yet");
     assert!(audit_lines(&f.audit_path).is_empty());
 
     let result = f.assistant.confirm(question.id);
 
     assert!(matches!(result, ActionResult::Ok { .. }), "{result:?}");
-    assert_eq!(os_calls(&f), [format!("open_path {}", question.detail)]);
+    assert_eq!(os_calls(&f), [TOOL_CALL]);
+    assert_eq!(launch_states(&f), [AssistantState::Processing]);
     assert_eq!(f.assistant.state(), AssistantState::Idle);
     assert_eq!(finished(&f.events), vec![result]);
     let lines = audit_lines(&f.audit_path);
@@ -542,38 +657,357 @@ fn a_suggestion_waits_for_yes() {
     assert_eq!(lines[0]["input"], VAGUE);
     assert_eq!(lines[0]["source"], "cloud");
     assert_eq!(lines[0]["decision"], "confirmed");
-    assert_eq!(lines[0]["intent"]["type"], "OpenFolder");
+    assert_eq!(lines[0]["intent"]["type"], "OpenApp");
 
     f.assistant.submit("and then");
     assert_eq!(history_outcomes(&f.provider), ["confirmed"]);
 }
 
 #[test]
-fn questions_show_exactly_what_will_run() {
+fn a_system_tool_asks_however_it_arrives() {
+    let f = fixture(vec![suggestion(ReplyKind::OpenApp, "powershell")]);
+
+    // Typed.
+    assert_eq!(
+        f.assistant.submit("open powershell"),
+        ActionResult::NeedsConfirmation
+    );
+    assert!(os_calls(&f).is_empty());
+    assert_eq!(f.assistant.state(), AssistantState::Confirming);
+    let typed = questions(&f.events).pop().unwrap();
+    assert_eq!(typed.question, TOOL_QUESTION);
+    assert_eq!(typed.detail, tool_detail());
+    assert!(matches!(
+        f.assistant.confirm(typed.id),
+        ActionResult::Ok { .. }
+    ));
+    assert_eq!(os_calls(&f), [TOOL_CALL]);
+
+    // Spoken.
+    f.assistant.start_listening().unwrap();
+    assert_eq!(
+        f.assistant.submit_voice("open powershell"),
+        ActionResult::NeedsConfirmation
+    );
+    assert_eq!(os_calls(&f).len(), 1);
+    assert_eq!(
+        f.tts.spoken().last(),
+        Some(&voice::speakable(
+            "Open Windows PowerShell? Check the window."
+        ))
+    );
+    let spoken = questions(&f.events).pop().unwrap();
+    assert!(spoken.id > typed.id);
+    assert!(matches!(
+        f.assistant.confirm(spoken.id),
+        ActionResult::Ok { .. }
+    ));
+    assert_eq!(os_calls(&f), [TOOL_CALL; 2]);
+
+    // Suggested by the model.
+    let suggested = ask(&f);
+    assert_eq!(os_calls(&f).len(), 2);
+    assert_eq!(suggested.detail, tool_detail());
+    assert!(matches!(
+        f.assistant.confirm(suggested.id),
+        ActionResult::Ok { .. }
+    ));
+    assert_eq!(os_calls(&f), [TOOL_CALL; 3]);
+
+    assert_eq!(f.provider.requests().len(), 1, "only the vague one is sent");
+    let lines = audit_lines(&f.audit_path);
+    let sources: Vec<&str> = lines
+        .iter()
+        .map(|l| l["source"].as_str().unwrap())
+        .collect();
+    assert_eq!(sources, ["rules", "rules", "cloud"]);
+    assert_eq!(decisions(&f), ["confirmed"; 3]);
+}
+
+#[test]
+fn a_typed_tool_question_is_dropped_like_any_other() {
+    let f = fixture(Vec::new());
+    assert_eq!(
+        f.assistant.submit("open powershell"),
+        ActionResult::NeedsConfirmation
+    );
+    let question = questions(&f.events).pop().unwrap();
+
+    let declined = f.assistant.decline(question.id);
+
+    assert_eq!(
+        declined,
+        ActionResult::Ok {
+            message: DECLINED.into()
+        }
+    );
+    assert!(os_calls(&f).is_empty());
+    assert_eq!(
+        f.assistant.submit("open powershell"),
+        ActionResult::NeedsConfirmation
+    );
+    let second = questions(&f.events).pop().unwrap();
+    f.assistant.drop_pending();
+    assert_eq!(f.assistant.confirm(second.id), failed(NO_LONGER_OPEN));
+    assert!(os_calls(&f).is_empty());
+    assert_eq!(f.assistant.state(), AssistantState::Idle);
+    assert_eq!(decisions(&f), ["declined", "dropped"]);
+    assert!(audit_lines(&f.audit_path)
+        .iter()
+        .all(|line| line["source"] == "rules"));
+}
+
+#[test]
+fn turning_cloud_off_leaves_a_typed_question_open() {
+    let f = fixture(Vec::new());
+    assert_eq!(
+        f.assistant.submit("open powershell"),
+        ActionResult::NeedsConfirmation
+    );
+    let question = questions(&f.events).pop().unwrap();
+
+    f.assistant.set_cloud_enabled(false);
+
+    assert_eq!(f.assistant.state(), AssistantState::Confirming);
+    assert!(matches!(
+        f.assistant.confirm(question.id),
+        ActionResult::Ok { .. }
+    ));
+    assert_eq!(os_calls(&f), [TOOL_CALL]);
+}
+
+#[test]
+fn suggestions_open_exactly_what_was_validated() {
     let f = fixture(vec![
         suggestion(ReplyKind::OpenApp, "Notepad"),
         suggestion(ReplyKind::OpenSite, "https://Example.com/a?b=c"),
         suggestion(ReplyKind::OpenApp, "github"),
+        suggestion(ReplyKind::OpenApp, "spotify"),
+        suggestion(ReplyKind::OpenApp, "Command Prompt"),
+        suggestion(ReplyKind::OpenApp, "git bash"),
     ]);
 
-    let app = ask(&f);
-    let site = ask(&f);
-    let alias = ask(&f);
+    for _ in 0..4 {
+        let result = f.assistant.submit(VAGUE);
+        assert!(matches!(result, ActionResult::Ok { .. }), "{result:?}");
+    }
+    let cmd = ask(&f);
+    f.assistant.cancel();
+    let bash = ask(&f);
 
-    assert_eq!(app.question, "Open this app?");
-    assert_eq!(app.detail, format!("notepad: {}", notepad_exe().display()));
-    assert_eq!(site.question, "Open this website?");
-    assert_eq!(site.detail, "https://example.com/a?b=c");
-    assert_eq!(alias.question, "Open this website?");
-    assert_eq!(alias.detail, "https://github.com");
+    assert_eq!(
+        os_calls(&f),
+        [
+            format!("launch {}", notepad_exe().display()),
+            "open_url https://example.com/a?b=c".to_string(),
+            "open_url https://github.com".to_string(),
+            "launch_installed SpotifyAB.Spotify".to_string(),
+        ]
+    );
+    assert_eq!(cmd.question, TOOL_QUESTION);
+    assert_eq!(cmd.detail, r"Command Prompt: C:\Windows\System32\cmd.exe");
+    // No target is known: the listed name is all there is to show.
+    assert_eq!(bash.question, TOOL_QUESTION);
+    assert_eq!(bash.detail, "Git Bash");
+}
+
+#[test]
+fn a_late_suggestion_is_not_run() {
+    type Interrupt = fn(&Fixture);
+    let while_waiting: [(&str, Interrupt, &str); 2] = [
+        ("cancel", |f| f.assistant.cancel(), DROPPED),
+        (
+            "cloud off",
+            |f| f.assistant.set_cloud_enabled(false),
+            CLOUD_OFF,
+        ),
+    ];
+    for (name, interrupt, reason) in while_waiting {
+        let (provider, gate) = FakeProvider::gated(vec![suggestion(ReplyKind::OpenApp, "notepad")]);
+        let f = fixture_with(provider);
+        let first = spawn_submit(&f, VAGUE);
+        gate.wait_started();
+
+        interrupt(&f);
+        gate.release();
+
+        assert_eq!(first.join().unwrap(), failed(reason), "{name}");
+        assert!(os_calls(&f).is_empty(), "{name}");
+        assert_eq!(f.assistant.state(), AssistantState::Idle, "{name}");
+        assert_eq!(decisions(&f), ["dropped"], "{name}");
+    }
+
+    // Hidden or minimized when the reply came back.
+    let f = fixture_built(
+        FakeProvider::new(vec![suggestion(ReplyKind::OpenApp, "notepad")]),
+        MockOs::default(),
+        KnownFolders::default(),
+        |a| a.with_window_visible(Box::new(|| false)),
+    );
+    f.assistant.set_cloud_enabled(true);
+    assert_eq!(f.assistant.submit(VAGUE), failed(HIDDEN));
+    assert!(os_calls(&f).is_empty());
+    assert_eq!(finished(&f.events), [failed(HIDDEN)]);
+    assert_eq!(f.assistant.state(), AssistantState::Idle);
+    assert_eq!(decisions(&f), ["dropped"]);
+
+    // Cancelled, or cloud turned off, at the very last check: the window check runs first
+    // and calls back here, then ownership and cloud use are checked again.
+    type LastCheck = fn(&Assistant);
+    let at_the_last_check: [(&str, LastCheck, &str); 2] = [
+        ("cancel", |a| a.cancel(), DROPPED),
+        ("cloud off", |a| a.set_cloud_enabled(false), CLOUD_OFF),
+    ];
+    for (name, interrupt, reason) in at_the_last_check {
+        let cell: Arc<OnceLock<Weak<Assistant>>> = Arc::default();
+        let seen = Arc::clone(&cell);
+        let f = fixture_built(
+            FakeProvider::new(vec![suggestion(ReplyKind::OpenApp, "notepad")]),
+            MockOs::default(),
+            KnownFolders::default(),
+            |a| {
+                a.with_window_visible(Box::new(move || {
+                    if let Some(assistant) = seen.get().and_then(Weak::upgrade) {
+                        interrupt(&assistant);
+                    }
+                    true
+                }))
+            },
+        );
+        cell.set(Arc::downgrade(&f.assistant)).ok().unwrap();
+        f.assistant.set_cloud_enabled(true);
+
+        assert_eq!(f.assistant.submit(VAGUE), failed(reason), "{name}");
+        assert!(os_calls(&f).is_empty(), "{name}");
+        assert_eq!(f.assistant.state(), AssistantState::Idle, "{name}");
+        assert_eq!(decisions(&f), ["dropped"], "{name}");
+    }
+}
+
+#[test]
+fn an_ambiguous_name_is_not_sent_to_the_cloud() {
+    let reads = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&reads);
+    let f = fixture_built(
+        FakeProvider::new(Vec::new()),
+        MockOs::default(),
+        KnownFolders::default(),
+        |a| {
+            a.with_app_lister(Box::new(move || {
+                counter.fetch_add(1, Ordering::SeqCst);
+                Ok(vec![
+                    installed("Studio One", "one", None),
+                    installed("Studio Two", "two", None),
+                ])
+            }))
+        },
+    );
+    f.assistant.set_cloud_enabled(true);
+
+    let result = f.assistant.submit("open studio");
+
+    assert_eq!(
+        result,
+        failed("Several apps match: Studio One, Studio Two. Say the full name.")
+    );
+    assert!(f.provider.requests().is_empty());
+    assert!(os_calls(&f).is_empty());
+    assert_eq!(
+        reads.load(Ordering::SeqCst),
+        1,
+        "the list is not read again"
+    );
+}
+
+#[test]
+fn an_ambiguous_suggestion_is_shown_but_its_matches_are_not_audited() {
+    let words = ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot"];
+    let f = fixture_built(
+        FakeProvider::new(vec![suggestion(ReplyKind::OpenApp, "studio")]),
+        MockOs::default(),
+        KnownFolders::default(),
+        move |a| {
+            a.with_app_lister(Box::new(move || {
+                Ok(words
+                    .iter()
+                    .map(|w| installed(&format!("Studio {w}"), &format!("id-{w}"), None))
+                    .collect())
+            }))
+        },
+    );
+    f.assistant.set_cloud_enabled(true);
+
+    let result = f.assistant.submit(VAGUE);
+
+    assert_eq!(
+        result,
+        failed(
+            "Several apps match: Studio Alpha, Studio Bravo, Studio Charlie, Studio Delta, \
+             Studio Echo. Say the full name."
+        )
+    );
+    assert!(os_calls(&f).is_empty());
+    let lines = audit_lines(&f.audit_path);
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0]["decision"], "refused");
+    assert_eq!(
+        lines[0]["outcome"]["reason"],
+        "Several apps matched (6); nothing opened."
+    );
+    let text = std::fs::read_to_string(&f.audit_path).unwrap();
+    for word in words {
+        assert!(!text.contains(word), "{word} in {text}");
+    }
+    assert!(!text.contains("id-"), "{text}");
+}
+
+#[test]
+fn an_unknown_suggested_app_with_an_unreadable_list_says_so() {
+    let f = fixture_built(
+        FakeProvider::new(vec![suggestion(ReplyKind::OpenApp, "banana")]),
+        MockOs::default(),
+        KnownFolders::default(),
+        |a| a.with_app_lister(Box::new(|| Err(io::Error::other("no list today")))),
+    );
+    f.assistant.set_cloud_enabled(true);
+
+    let result = f.assistant.submit(VAGUE);
+
+    assert_eq!(
+        result,
+        failed("I couldn't read your installed apps, so I can't open \"banana\".")
+    );
+    assert!(os_calls(&f).is_empty());
+    assert_eq!(decisions(&f), ["refused"]);
+}
+
+#[test]
+fn installed_names_are_not_sent() {
+    let f = fixture(answers(&["ok", "ok"]));
+
+    f.assistant.submit("what is the weather");
+    // Not on this PC either: the list is read again, then the model is asked.
+    f.assistant.submit("open banana");
+
+    let requests = f.provider.requests();
+    assert_eq!(requests.len(), 2);
+    for request in &requests {
+        assert_eq!(request.app_names, ["calculator", "notepad"]);
+        assert_eq!(request.site_names, ["github", "google", "youtube"]);
+        let body = llm::request_body(request).to_string();
+        for app in tools() {
+            assert!(!body.contains(&app.name), "{}", app.name);
+            assert!(!body.contains(&app.id), "{}", app.id);
+        }
+    }
 }
 
 #[test]
 fn yes_twice_or_an_old_id_runs_once() {
     let f = fixture(vec![
-        suggestion(ReplyKind::OpenApp, "notepad"),
-        suggestion(ReplyKind::OpenApp, "notepad"),
-        suggestion(ReplyKind::OpenApp, "notepad"),
+        suggestion(ReplyKind::OpenApp, "powershell"),
+        suggestion(ReplyKind::OpenApp, "powershell"),
+        suggestion(ReplyKind::OpenApp, "powershell"),
     ]);
 
     let first = ask(&f);
@@ -615,7 +1049,7 @@ fn yes_twice_or_an_old_id_runs_once() {
 #[test]
 fn no_runs_nothing() {
     let f = fixture(vec![
-        suggestion(ReplyKind::OpenApp, "notepad"),
+        suggestion(ReplyKind::OpenApp, "powershell"),
         answer("ok"),
     ]);
     let question = ask(&f);
@@ -715,7 +1149,7 @@ fn cancel_new_command_push_to_talk_hide_expiry_and_cloud_off_drop_the_question()
     ];
     for (name, drop, state) in cases {
         let f = fixture(vec![
-            suggestion(ReplyKind::OpenApp, "notepad"),
+            suggestion(ReplyKind::OpenApp, "powershell"),
             answer("fine"),
         ]);
         let question = ask(&f);
@@ -738,7 +1172,7 @@ fn cancel_new_command_push_to_talk_hide_expiry_and_cloud_off_drop_the_question()
 fn an_expired_question_cannot_be_confirmed() {
     assert_eq!(milo_core::CONFIRM_TIMEOUT, Duration::from_secs(60));
     let f = fixture_built(
-        FakeProvider::new(vec![suggestion(ReplyKind::OpenApp, "notepad")]),
+        FakeProvider::new(vec![suggestion(ReplyKind::OpenApp, "powershell")]),
         MockOs::default(),
         KnownFolders::default(),
         |a| a.with_confirm_timeout(Duration::ZERO),
@@ -756,12 +1190,26 @@ fn an_expired_question_cannot_be_confirmed() {
 
 #[test]
 fn a_changed_target_is_not_run() {
-    let f = fixture(vec![suggestion(ReplyKind::OpenApp, "notepad")]);
+    let reads = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&reads);
+    let f = fixture_built(
+        FakeProvider::new(vec![suggestion(ReplyKind::OpenApp, "powershell")]),
+        MockOs::default(),
+        KnownFolders::default(),
+        // The second reading finds PowerShell somewhere else.
+        |a| {
+            a.with_app_lister(Box::new(move || {
+                let mut apps = tools();
+                if counter.fetch_add(1, Ordering::SeqCst) > 0 {
+                    apps[0].target = Some(PathBuf::from(r"C:\Elsewhere\powershell.exe"));
+                }
+                Ok(apps)
+            }))
+        },
+    );
+    f.assistant.set_cloud_enabled(true);
     let question = ask(&f);
-    let mut cfg = SafetyConfig::default_windows();
-    cfg.apps
-        .insert("notepad".into(), PathBuf::from(r"C:\Elsewhere\notepad.exe"));
-    f.assistant.set_config(cfg);
+    f.assistant.refresh_apps();
 
     let result = f.assistant.confirm(question.id);
 
@@ -776,7 +1224,7 @@ fn a_changed_target_is_not_run() {
 #[test]
 fn a_hidden_window_gets_no_question() {
     let f = fixture_built(
-        FakeProvider::new(vec![suggestion(ReplyKind::OpenApp, "notepad")]),
+        FakeProvider::new(vec![suggestion(ReplyKind::OpenApp, "powershell")]),
         MockOs::default(),
         KnownFolders::default(),
         |a| a.with_window_visible(Box::new(|| false)),
@@ -798,7 +1246,7 @@ fn a_window_hidden_while_asking_drops_the_question() {
     let checks = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&checks);
     let f = fixture_built(
-        FakeProvider::new(vec![suggestion(ReplyKind::OpenApp, "notepad")]),
+        FakeProvider::new(vec![suggestion(ReplyKind::OpenApp, "powershell")]),
         MockOs::default(),
         KnownFolders::default(),
         // Visible for the first check only.
@@ -827,7 +1275,7 @@ fn a_window_hidden_while_asking_drops_the_question() {
 fn a_failed_action_after_yes_is_reported_failed() {
     let f = fixture_built(
         FakeProvider::new(vec![
-            suggestion(ReplyKind::OpenApp, "notepad"),
+            suggestion(ReplyKind::OpenApp, "powershell"),
             answer("ok"),
         ]),
         MockOs {
@@ -860,12 +1308,12 @@ fn a_failed_action_after_yes_is_reported_failed() {
 #[test]
 fn a_spoken_suggestion_says_the_name_and_still_waits() {
     let f = fixture(vec![
-        suggestion(ReplyKind::OpenApp, "notepad"),
-        suggestion(ReplyKind::OpenSite, "https://www.example.com/a/b"),
+        suggestion(ReplyKind::OpenApp, "powershell"),
+        suggestion(ReplyKind::OpenApp, "command prompt"),
     ]);
     let cases = [
-        "Open notepad? Check the window.",
-        "Open www.example.com? Check the window.",
+        "Open Windows PowerShell? Check the window.",
+        "Open Command Prompt? Check the window.",
     ];
     for spoken in cases {
         f.assistant.start_listening().unwrap();
@@ -891,12 +1339,12 @@ fn a_spoken_suggestion_says_the_name_and_still_waits() {
         f.assistant.confirm(question.id),
         ActionResult::Ok { .. }
     ));
-    assert_eq!(os_calls(&f), ["open_url https://www.example.com/a/b"]);
+    assert_eq!(os_calls(&f), ["launch_installed cmd-id"]);
 }
 
 #[test]
 fn a_late_transcript_leaves_the_question_alone() {
-    let f = fixture(vec![suggestion(ReplyKind::OpenApp, "notepad")]);
+    let f = fixture(vec![suggestion(ReplyKind::OpenApp, "powershell")]);
     let question = ask(&f);
 
     // Speech cannot answer the question, and a transcript can only come from a listen.
@@ -910,7 +1358,7 @@ fn a_late_transcript_leaves_the_question_alone() {
 }
 
 #[test]
-fn known_folder_files_open_after_yes() {
+fn known_folder_files_open_at_once() {
     let (f, docs) = fixture_with_documents(
         vec![suggestion(ReplyKind::OpenFile, r"Documents\report.pdf")],
         MockOs::default(),
@@ -918,15 +1366,10 @@ fn known_folder_files_open_after_yes() {
     let file = docs.path().join("report.pdf");
     std::fs::write(&file, b"%PDF").unwrap();
 
-    let question = ask(&f);
+    let result = f.assistant.submit(VAGUE);
 
-    assert_eq!(question.question, "Open this file?");
-    assert_eq!(question.detail, canonical(&file));
-    assert!(os_calls(&f).is_empty());
-    assert!(matches!(
-        f.assistant.confirm(question.id),
-        ActionResult::Ok { .. }
-    ));
+    assert!(matches!(result, ActionResult::Ok { .. }), "{result:?}");
+    assert!(questions(&f.events).is_empty());
     assert_eq!(os_calls(&f), [format!("open_path {}", canonical(&file))]);
 }
 
@@ -1104,4 +1547,47 @@ fn a_spoken_question_is_answered_aloud() {
         state: AssistantState::Speaking
     }));
     assert_eq!(finished(&f.events), vec![result]);
+}
+
+#[test]
+fn a_command_cancelled_before_it_is_sent_sends_nothing() {
+    let (entered_tx, entered) = std::sync::mpsc::channel();
+    let (go, go_rx) = std::sync::mpsc::channel::<()>();
+    let entered_tx = Mutex::new(entered_tx);
+    let go_rx = Mutex::new(go_rx);
+    let reads = AtomicUsize::new(0);
+    let f = fixture_built(
+        FakeProvider::new(answers(&["never sent"])),
+        MockOs::default(),
+        KnownFolders::default(),
+        move |a| {
+            a.with_app_lister(Box::new(move || {
+                // The fixture's own first reading goes through; the command's reading blocks
+                // until the test has cancelled.
+                if reads.fetch_add(1, Ordering::SeqCst) > 0 {
+                    entered_tx.lock().unwrap().send(()).unwrap();
+                    go_rx.lock().unwrap().recv().unwrap();
+                }
+                Ok(tools())
+            }))
+        },
+    );
+    f.assistant.set_cloud_enabled(true);
+    let running = spawn_submit(&f, "open banana");
+
+    entered.recv().unwrap();
+    f.assistant.cancel();
+    go.send(()).unwrap();
+    let result = running.join().unwrap();
+
+    assert_eq!(result, failed("Cancelled, so nothing was sent to Groq."));
+    assert_eq!(
+        f.provider.requests().len(),
+        0,
+        "the provider is never asked"
+    );
+    assert!(os_calls(&f).is_empty());
+    assert_eq!(f.assistant.state(), AssistantState::Idle);
+    assert_eq!(decisions(&f), ["dropped"]);
+    assert!(finished(&f.events).is_empty());
 }

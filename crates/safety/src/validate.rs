@@ -2,6 +2,7 @@
 //!
 //! This is the only place that creates `Action`s. Nothing here runs a command.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
@@ -9,6 +10,10 @@ use contracts::{Action, Intent};
 use thiserror::Error;
 
 use crate::config::SafetyConfig;
+use crate::words;
+
+/// How many apps an ambiguous name is answered with.
+const MAX_NAMED_MATCHES: usize = 5;
 
 /// "Open file" only opens these plain document, picture, audio and video types.
 ///
@@ -27,6 +32,10 @@ const ALLOWED_FILE_EXTENSIONS: &[&str] = &[
 pub enum SafetyError {
     #[error("I don't know an app called \"{0}\".")]
     UnknownApp(String),
+    /// `names`: at most five of them, for the user. `count`: how many matched in all, for
+    /// the audit log, which never records installed-app names.
+    #[error("Several apps match: {names}. Say the full name.")]
+    AmbiguousApp { names: String, count: usize },
     #[error("I don't know a site called \"{0}\". Try a full address like example.com.")]
     UnknownSite(String),
     #[error("{0}")]
@@ -46,6 +55,8 @@ pub fn validate(intent: &Intent, cfg: &SafetyConfig) -> Result<Action, SafetyErr
         Intent::OpenSite { target } => resolve_site(target, cfg),
         Intent::OpenFolder { path } => resolve_folder(path),
         Intent::OpenFile { path } => resolve_file(path),
+        // A fixed view: nothing from the request goes into it.
+        Intent::OpenThisPc => Ok(Action::OpenThisPc),
         Intent::Cancel | Intent::Unknown { .. } => Err(SafetyError::Unsupported),
     }
 }
@@ -59,7 +70,57 @@ fn resolve_app(name: &str, cfg: &SafetyConfig) -> Result<Action, SafetyError> {
     if let Some(url) = cfg.sites.get(&key) {
         return Ok(Action::OpenUrl { url: url.clone() });
     }
-    Err(SafetyError::UnknownApp(name.trim().to_string()))
+    resolve_installed(&key, cfg)?.ok_or_else(|| SafetyError::UnknownApp(name.trim().to_string()))
+}
+
+/// A name with its ends trimmed and each run of whitespace as one space.
+fn collapse_whitespace(name: &str) -> String {
+    name.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The installed app called `key`, or else the only one whose name has every word of `key`.
+/// `key` is lower-case, and is only ever compared with names: the action is built from the
+/// list entry. Two different names are never chosen between.
+fn resolve_installed(key: &str, cfg: &SafetyConfig) -> Result<Option<Action>, SafetyError> {
+    let key = collapse_whitespace(key);
+    let asked = words(&key);
+    // A request with no words would otherwise match every name.
+    if asked.is_empty() {
+        return Ok(None);
+    }
+    // Keyed by lower-case name: sorted, and a name listed twice is one app (the first).
+    let mut matches = BTreeMap::new();
+    for app in cfg.installed.iter() {
+        let name = collapse_whitespace(&app.name).to_lowercase();
+        let has = words(&name);
+        if asked.iter().all(|word| has.contains(word)) {
+            matches.entry(name).or_insert(app);
+        }
+    }
+    let found = match matches.get(&key) {
+        Some(exact) => *exact,
+        None if matches.len() > 1 => {
+            let names: Vec<String> = matches
+                .values()
+                .take(MAX_NAMED_MATCHES)
+                .map(|app| collapse_whitespace(&app.name))
+                .collect();
+            return Err(SafetyError::AmbiguousApp {
+                names: names.join(", "),
+                count: matches.len(),
+            });
+        }
+        None => match matches.into_values().next() {
+            Some(only) => only,
+            None => return Ok(None),
+        },
+    };
+    Ok(Some(Action::LaunchInstalled {
+        id: found.id.clone(),
+        name: found.name.clone(),
+        target: found.target.clone(),
+        has_arguments: found.has_arguments,
+    }))
 }
 
 fn resolve_site(target: &str, cfg: &SafetyConfig) -> Result<Action, SafetyError> {
@@ -150,10 +211,8 @@ fn clean_path(raw: &str) -> Result<PathBuf, SafetyError> {
     if p.is_empty() {
         return Err(SafetyError::BadPath("The path is empty.".into()));
     }
-    if p.starts_with("\\\\") || p.starts_with("//") {
-        return Err(SafetyError::BadPath(
-            "Network (UNC) paths are not allowed.".into(),
-        ));
+    if is_network(p) {
+        return Err(network_path());
     }
     // A colon is only valid as the drive separator (C:). Anything else could be an NTFS stream.
     if p.char_indices().any(|(i, c)| c == ':' && i != 1) {
@@ -195,7 +254,26 @@ fn check_extension(path: &Path) -> Result<(), SafetyError> {
 fn canonicalize_existing(path: &Path) -> Result<PathBuf, SafetyError> {
     let canonical = fs::canonicalize(path)
         .map_err(|_| SafetyError::BadPath(format!("{} does not exist.", path.display())))?;
-    Ok(strip_verbatim_prefix(canonical))
+    local_resolved(canonical)
+}
+
+/// The resolved path without its verbatim prefix, if it is local. Anything still starting
+/// with `\\` (`\\?\UNC\...`, `\\server\share`) is a network path: a mapped network drive or a
+/// link to a share resolves to one even when the path as written looked local.
+fn local_resolved(canonical: PathBuf) -> Result<PathBuf, SafetyError> {
+    let path = strip_verbatim_prefix(canonical);
+    if is_network(&path.to_string_lossy()) {
+        return Err(network_path());
+    }
+    Ok(path)
+}
+
+fn is_network(path: &str) -> bool {
+    path.starts_with("\\\\") || path.starts_with("//")
+}
+
+fn network_path() -> SafetyError {
+    SafetyError::BadPath("Network (UNC) paths are not allowed.".into())
 }
 
 /// `fs::canonicalize` returns `\\?\C:\...` on Windows; turn it back into `C:\...`.
@@ -204,5 +282,48 @@ fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
     match text.strip_prefix(r"\\?\") {
         Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
         _ => path,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn network() -> Result<PathBuf, SafetyError> {
+        Err(SafetyError::BadPath(
+            "Network (UNC) paths are not allowed.".into(),
+        ))
+    }
+
+    #[test]
+    fn a_resolved_network_path_is_refused() {
+        // What a mapped network drive or a link to a share resolves to.
+        for resolved in [
+            r"\\?\UNC\server\share\work",
+            r"\\?\unc\server\share",
+            r"\\server\share\notes.txt",
+            r"\\?\GLOBALROOT\Device\Mup\server\share",
+        ] {
+            assert_eq!(
+                local_resolved(PathBuf::from(resolved)),
+                network(),
+                "{resolved}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_resolved_local_path_keeps_working() {
+        for (resolved, shown) in [
+            (r"\\?\D:\", r"D:\"),
+            (r"\\?\C:\work\notes.txt", r"C:\work\notes.txt"),
+            (r"D:\work", r"D:\work"),
+        ] {
+            assert_eq!(
+                local_resolved(PathBuf::from(resolved)),
+                Ok(PathBuf::from(shown)),
+                "{resolved}"
+            );
+        }
     }
 }

@@ -34,6 +34,12 @@ impl OsAdapter for MockOs {
     fn open_url(&self, url: &str) -> io::Result<()> {
         self.record(format!("open_url {url}"))
     }
+    fn launch_installed(&self, id: &str) -> io::Result<()> {
+        self.record(format!("launch_installed {id}"))
+    }
+    fn open_this_pc(&self) -> io::Result<()> {
+        self.record("open_this_pc".to_string())
+    }
 }
 
 type Events = Arc<Mutex<Vec<AssistantEvent>>>;
@@ -49,16 +55,24 @@ fn fixture_with_audit(
     os: impl OsAdapter + Send + Sync + 'static,
     audit_path: Option<PathBuf>,
 ) -> Fixture {
+    fixture_built(os, audit_path, |a| a)
+}
+
+fn fixture_built(
+    os: impl OsAdapter + Send + Sync + 'static,
+    audit_path: Option<PathBuf>,
+    extra: impl FnOnce(Assistant) -> Assistant,
+) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let audit_path = audit_path.unwrap_or_else(|| dir.path().join("audit.jsonl"));
     let events: Events = Arc::default();
     let sink = Arc::clone(&events);
-    let assistant = Arc::new(Assistant::new(
+    let assistant = Arc::new(extra(Assistant::new(
         SafetyConfig::default_windows(),
         Box::new(os),
         AuditLog::new(audit_path.clone()),
         Box::new(move |event| sink.lock().unwrap().push(event)),
-    ));
+    )));
     Fixture {
         assistant,
         events,
@@ -218,6 +232,12 @@ impl OsAdapter for ReentrantOs {
     fn open_url(&self, _url: &str) -> io::Result<()> {
         Ok(())
     }
+    fn launch_installed(&self, _id: &str) -> io::Result<()> {
+        Ok(())
+    }
+    fn open_this_pc(&self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 #[test]
@@ -306,6 +326,12 @@ impl OsAdapter for GatedOs {
         Ok(())
     }
     fn open_url(&self, _url: &str) -> io::Result<()> {
+        Err(io::Error::from(io::ErrorKind::NotFound))
+    }
+    fn launch_installed(&self, _id: &str) -> io::Result<()> {
+        Err(io::Error::from(io::ErrorKind::NotFound))
+    }
+    fn open_this_pc(&self) -> io::Result<()> {
         Err(io::Error::from(io::ErrorKind::NotFound))
     }
 }
@@ -1012,4 +1038,322 @@ fn typed_submit_while_listening_is_rejected_and_state_stays_listening() {
     // The voice command that owns the listen still runs.
     let spoken = f.assistant.submit_voice("open notepad");
     assert!(matches!(spoken, ActionResult::Ok { .. }), "{spoken:?}");
+}
+
+// ---------------------------------------------------------------------------
+// Running at once, and the installed-app list
+// ---------------------------------------------------------------------------
+
+use contracts::InstalledApp;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+fn installed(name: &str, id: &str) -> InstalledApp {
+    InstalledApp {
+        name: name.into(),
+        id: id.into(),
+        target: None,
+        has_arguments: false,
+    }
+}
+
+/// A fixture whose installed-app list comes from `lister`. Nothing is read until asked.
+fn fixture_listing(
+    os: MockOs,
+    lister: impl Fn() -> io::Result<Vec<InstalledApp>> + Send + Sync + 'static,
+) -> Fixture {
+    fixture_built(os, None, |a| a.with_app_lister(Box::new(lister)))
+}
+
+fn decisions(path: &Path) -> Vec<String> {
+    audit_lines(path)
+        .iter()
+        .map(|line| line["decision"].as_str().unwrap_or("").to_string())
+        .collect()
+}
+
+#[test]
+fn typed_and_spoken_actions_are_audited_as_run_at_once() {
+    let os = MockOs::default();
+    let tts = Arc::new(FakeTts::new());
+    let f = voice_fixture(os.clone(), &tts);
+
+    f.assistant.submit("open notepad");
+    f.assistant.start_listening().unwrap();
+    f.assistant.submit_voice("open github");
+    f.assistant.submit("open definitely-not-an-app");
+
+    assert_eq!(os.calls.lock().unwrap().len(), 2);
+    assert_eq!(decisions(&f.audit_path), ["auto", "auto", ""]);
+    assert!(audit_lines(&f.audit_path)
+        .iter()
+        .all(|line| line["source"] == "rules"));
+}
+
+#[test]
+fn an_installed_app_opens_at_once() {
+    let os = MockOs::default();
+    let f = fixture_listing(os.clone(), || Ok(vec![installed("Foo Paint", "foo-id")]));
+    f.assistant.refresh_apps();
+
+    let result = f.assistant.submit("open paint");
+
+    assert_eq!(
+        result,
+        ActionResult::Ok {
+            message: "Launched Foo Paint".into()
+        }
+    );
+    assert_eq!(*os.calls.lock().unwrap(), ["launch_installed foo-id"]);
+    assert_eq!(f.assistant.state(), AssistantState::Idle);
+    assert_eq!(decisions(&f.audit_path), ["auto"]);
+}
+
+#[test]
+fn an_unknown_name_rereads_the_list_once() {
+    let os = MockOs::default();
+    let reads = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&reads);
+    // The app shows up from the second reading on.
+    let f = fixture_listing(os.clone(), move || {
+        let read = counter.fetch_add(1, Ordering::SeqCst) + 1;
+        Ok(if read >= 2 {
+            vec![installed("Foo Paint", "foo-id")]
+        } else {
+            Vec::new()
+        })
+    });
+    f.assistant.refresh_apps();
+    assert_eq!(reads.load(Ordering::SeqCst), 1);
+
+    let found = f.assistant.submit("open foo paint");
+
+    assert!(matches!(found, ActionResult::Ok { .. }), "{found:?}");
+    assert_eq!(*os.calls.lock().unwrap(), ["launch_installed foo-id"]);
+    assert_eq!(reads.load(Ordering::SeqCst), 2);
+
+    let missing = f.assistant.submit("open bar");
+
+    assert_eq!(
+        missing,
+        ActionResult::Failed {
+            reason: "I don't know an app called \"bar\".".into()
+        }
+    );
+    assert_eq!(
+        reads.load(Ordering::SeqCst),
+        3,
+        "read once more, not in a loop"
+    );
+
+    f.assistant.submit("open notepad");
+    f.assistant.submit("open foo paint");
+    assert_eq!(
+        reads.load(Ordering::SeqCst),
+        3,
+        "known names are not reread"
+    );
+}
+
+#[test]
+fn a_failed_list_does_not_claim_the_app_is_missing() {
+    let os = MockOs::default();
+    let f = fixture_listing(os.clone(), || Err(io::Error::other("no list today")));
+    f.assistant.refresh_apps();
+
+    let builtin = f.assistant.submit("open notepad");
+    let unknown = f.assistant.submit("open x");
+
+    assert!(matches!(builtin, ActionResult::Ok { .. }), "{builtin:?}");
+    assert_eq!(
+        unknown,
+        ActionResult::Failed {
+            reason: "I couldn't read your installed apps, so I can't open \"x\".".into()
+        }
+    );
+    assert_eq!(os.calls.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn a_failed_reread_keeps_the_list_it_had() {
+    let os = MockOs::default();
+    let reads = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&reads);
+    let f = fixture_listing(os.clone(), move || {
+        if counter.fetch_add(1, Ordering::SeqCst) == 0 {
+            Ok(vec![installed("Foo Paint", "foo-id")])
+        } else {
+            Err(io::Error::other("no list today"))
+        }
+    });
+    f.assistant.refresh_apps();
+
+    let unknown = f.assistant.submit("open x");
+    let known = f.assistant.submit("open foo paint");
+
+    assert_eq!(
+        unknown,
+        ActionResult::Failed {
+            reason: "I couldn't read your installed apps, so I can't open \"x\".".into()
+        }
+    );
+    assert!(matches!(known, ActionResult::Ok { .. }), "{known:?}");
+}
+
+#[test]
+fn changing_settings_keeps_the_installed_apps() {
+    let os = MockOs::default();
+    let reads = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&reads);
+    let f = fixture_listing(os.clone(), move || {
+        counter.fetch_add(1, Ordering::SeqCst);
+        Ok(vec![installed("Foo Paint", "foo-id")])
+    });
+    f.assistant.refresh_apps();
+
+    f.assistant.set_config(config_with_app("foo", "foo.exe"));
+    let result = f.assistant.submit("open foo paint");
+
+    assert!(matches!(result, ActionResult::Ok { .. }), "{result:?}");
+    assert_eq!(*os.calls.lock().unwrap(), ["launch_installed foo-id"]);
+    assert_eq!(reads.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn refresh_apps_holds_no_lock_while_listing() {
+    let os = MockOs::default();
+    let cell: Arc<OnceLock<std::sync::Weak<Assistant>>> = Arc::default();
+    let seen = Arc::clone(&cell);
+    let inner: Arc<Mutex<Option<ActionResult>>> = Arc::default();
+    let inner_result = Arc::clone(&inner);
+    let f = fixture_listing(os.clone(), move || {
+        if let Some(assistant) = seen.get().and_then(std::sync::Weak::upgrade) {
+            *inner_result.lock().unwrap() = Some(assistant.submit("open notepad"));
+        }
+        Ok(Vec::new())
+    });
+    cell.set(Arc::downgrade(&f.assistant)).ok().unwrap();
+
+    f.assistant.refresh_apps();
+
+    let result = inner.lock().unwrap().clone();
+    assert!(
+        matches!(result, Some(ActionResult::Ok { .. })),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn without_a_lister_an_unknown_name_is_reported_as_before() {
+    let f = fixture(MockOs::default());
+    f.assistant.refresh_apps();
+    assert_eq!(
+        f.assistant.submit("open x"),
+        ActionResult::Failed {
+            reason: "I don't know an app called \"x\".".into()
+        }
+    );
+}
+
+const STUDIO_WORDS: [&str; 6] = ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot"];
+
+/// Six installed apps that all match "studio".
+fn studios() -> Vec<InstalledApp> {
+    STUDIO_WORDS
+        .iter()
+        .map(|word| installed(&format!("Studio {word}"), &format!("id-{word}")))
+        .collect()
+}
+
+#[test]
+fn an_ambiguous_name_is_shown_but_its_matches_are_not_audited() {
+    let os = MockOs::default();
+    let tts = Arc::new(FakeTts::new());
+    let dir = tempfile::tempdir().unwrap();
+    let audit_path = dir.path().join("audit.jsonl");
+    let assistant = Assistant::new(
+        SafetyConfig::default_windows(),
+        Box::new(os.clone()),
+        AuditLog::new(audit_path.clone()),
+        Box::new(|_| {}),
+    )
+    .with_speaker(Box::new(SharedTts(Arc::clone(&tts))))
+    .with_app_lister(Box::new(|| Ok(studios())));
+    assistant.refresh_apps();
+    let shown = "Several apps match: Studio Alpha, Studio Bravo, Studio Charlie, Studio Delta, \
+                 Studio Echo. Say the full name.";
+
+    let typed = assistant.submit("open studio");
+    assistant.start_listening().unwrap();
+    let spoken = assistant.submit_voice("open studio");
+
+    for result in [&typed, &spoken] {
+        assert_eq!(
+            *result,
+            ActionResult::Failed {
+                reason: shown.into()
+            }
+        );
+    }
+    assert_eq!(tts.spoken(), [voice::speakable(shown)]);
+    assert!(os.calls.lock().unwrap().is_empty());
+    let lines = audit_lines(&audit_path);
+    assert_eq!(lines.len(), 2);
+    for line in &lines {
+        assert_eq!(
+            line["outcome"]["reason"],
+            "Several apps matched (6); nothing opened."
+        );
+    }
+    let text = std::fs::read_to_string(&audit_path).unwrap();
+    for word in STUDIO_WORDS {
+        assert!(!text.contains(word), "{word} in {text}");
+    }
+    assert!(!text.contains("id-"), "{text}");
+}
+
+/// A lister that says when it is entered, then blocks until the test lets it go, and then
+/// lists `app`. The test lets it go only after it has called `cancel`.
+fn blocking_lister(
+    app: InstalledApp,
+) -> (
+    impl Fn() -> io::Result<Vec<InstalledApp>> + Send + Sync + 'static,
+    std::sync::mpsc::Receiver<()>,
+    std::sync::mpsc::Sender<()>,
+) {
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
+    let entered_tx = Mutex::new(entered_tx);
+    let go_rx = Mutex::new(go_rx);
+    let lister = move || {
+        entered_tx.lock().unwrap().send(()).unwrap();
+        go_rx.lock().unwrap().recv().unwrap();
+        Ok(vec![app.clone()])
+    };
+    (lister, entered_rx, go_tx)
+}
+
+#[test]
+fn a_command_cancelled_before_it_launches_opens_nothing() {
+    let os = MockOs::default();
+    let (lister, entered, go) = blocking_lister(installed("Foo Paint", "foo-id"));
+    let f = fixture_listing(os.clone(), lister);
+    let assistant = Arc::clone(&f.assistant);
+    let running = std::thread::spawn(move || assistant.submit("open foo paint"));
+
+    // The unknown name makes the command read the list; cancel while it does.
+    entered.recv().unwrap();
+    f.assistant.cancel();
+    go.send(()).unwrap();
+    let result = running.join().unwrap();
+
+    assert_eq!(
+        result,
+        ActionResult::Failed {
+            reason: "Cancelled, so nothing was opened.".into()
+        }
+    );
+    assert!(os.calls.lock().unwrap().is_empty());
+    assert_eq!(f.assistant.state(), AssistantState::Idle);
+    assert_eq!(decisions(&f.audit_path), ["dropped"]);
+    assert_eq!(finished_count(&f.events), 0);
 }

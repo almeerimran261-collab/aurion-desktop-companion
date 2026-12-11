@@ -39,6 +39,27 @@ fn body_is_strict_and_carries_only_what_the_spec_allows() {
 }
 
 #[test]
+fn instructions_allow_any_app_and_no_longer_promise_a_question() {
+    let request = LlmRequest {
+        sentence: "open spotify".into(),
+        history: vec![],
+        app_names: vec!["notepad".into()],
+        site_names: vec![],
+    };
+    let body = request_body(&request);
+    let system = body["messages"][0]["content"].as_str().unwrap();
+    assert!(
+        system.contains("any app on this PC, named as the user said it"),
+        "{system}"
+    );
+    assert!(!system.contains("asks the user before"), "{system}");
+    assert!(
+        system.contains("may ask the user first for system tools and installers"),
+        "{system}"
+    );
+}
+
+#[test]
 fn body_sets_model_limits_roles_and_the_reply_kinds() {
     let request = LlmRequest {
         sentence: "hello".into(),

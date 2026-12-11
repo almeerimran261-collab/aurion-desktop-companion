@@ -4,10 +4,15 @@
 //! a reply to a command that was disowned meanwhile is ignored. Answer text is never audited,
 //! and the history lives in memory only.
 //!
-//! A suggested action never runs on the model's word. It becomes an `Intent`, passes
-//! `safety::validate` (a refusal is shown and nothing is asked), and the validated `Action` is
-//! put to the user as a question. Only `confirm` with that question's id runs it, at most once,
-//! after validating again. Every other way out of `Confirming` drops it.
+//! A suggested action never runs on the model's word. It becomes an `Intent` and passes
+//! `safety::validate` (a refusal is shown and nothing runs). The validated `Action` then runs
+//! at once, but only if the command was not cancelled, cloud use is still on and the window
+//! can be seen, all checked again right before it runs. A system tool or installer
+//! (`safety::needs_confirmation`) is put to the user as a question instead, as it is when
+//! typed or spoken.
+//!
+//! Only `confirm` with a question's id runs it, at most once, after validating again. Every
+//! other way out of `Confirming` drops it. The questions live here whatever their source.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -23,7 +28,7 @@ use safety::Source;
 
 use crate::fallback::{needs_model, suggested_intent};
 use crate::known_folders::KnownFolders;
-use crate::pipeline::{step, Assistant};
+use crate::pipeline::{audited_refusal, step, Assistant, CANCELLED_MESSAGE, RUN_AT_ONCE};
 use crate::state::StateInput;
 
 /// How long a question stays open.
@@ -35,6 +40,12 @@ const CLOUD_OFF_MESSAGE: &str = "Cloud use was turned off, so I ignored Groq's r
 const NO_LONGER_OPEN_MESSAGE: &str = "That question is no longer open.";
 const CHANGED_MESSAGE: &str = "That changed since I asked, so I didn't run it.";
 const HIDDEN_MESSAGE: &str = "I dropped a suggestion because the window was hidden.";
+/// A question about a typed or spoken command, dropped because the window was hidden.
+const HIDDEN_QUESTION_MESSAGE: &str = "I dropped the question because the window was hidden.";
+/// A sentence whose command was cancelled before it was sent.
+const NOT_SENT_MESSAGE: &str = "Cancelled, so nothing was sent to Groq.";
+/// Added to what a suggestion run at once opened.
+const SUGGESTED_BY: &str = "(suggested by Groq)";
 const EXPIRED_MESSAGE: &str = "I stopped waiting, so nothing was opened.";
 const DECLINED_MESSAGE: &str = "Okay, I didn't open it.";
 /// The audited outcome of a question dropped by cancel, a new command, push-to-talk or
@@ -68,20 +79,52 @@ struct History {
     exchanges: VecDeque<Exchange>,
 }
 
-/// A validated suggestion waiting for the user's answer.
+/// A validated action waiting for the user's answer (or, for a suggestion run at once, for
+/// its last checks).
 pub(crate) struct Pending {
     pub(crate) id: u32,
-    /// The suggested intent, validated again on Yes.
+    /// The typed, spoken or suggested intent, validated again on Yes.
     intent: Intent,
     /// What was shown, and the only thing Yes may run.
     action: Action,
-    /// Remembered with its outcome word once the question is settled.
-    exchange: Exchange,
-    /// The history epoch the exchange belongs to.
-    epoch: u64,
+    /// For a cloud suggestion: the exchange, remembered with its outcome word once settled,
+    /// and the history epoch it belongs to. `None` for a typed or spoken command.
+    exchange: Option<(Exchange, u64)>,
     /// The user's sentence, for the audit log.
     input: String,
     asked_at: Instant,
+}
+
+impl Pending {
+    pub(crate) fn is_suggestion(&self) -> bool {
+        self.exchange.is_some()
+    }
+
+    fn source(&self) -> Source {
+        if self.is_suggestion() {
+            Source::Cloud
+        } else {
+            Source::Rules
+        }
+    }
+
+    /// Why it was dropped when the window was hidden.
+    fn hidden_message(&self) -> &'static str {
+        if self.is_suggestion() {
+            HIDDEN_MESSAGE
+        } else {
+            HIDDEN_QUESTION_MESSAGE
+        }
+    }
+
+    /// Why it was dropped when its command was cancelled before the question was shown.
+    fn cancelled_message(&self) -> &'static str {
+        if self.is_suggestion() {
+            DROPPED_MESSAGE
+        } else {
+            CANCELLED_MESSAGE
+        }
+    }
 }
 
 /// The command a reply belongs to.
@@ -152,8 +195,9 @@ impl Assistant {
         self
     }
 
-    /// Turn cloud use on or off. Turning it off also drops an open question and forgets the
-    /// conversation.
+    /// Turn cloud use on or off. Turning it off also drops an open question about a cloud
+    /// suggestion and forgets the conversation. A question about a typed or spoken command
+    /// stays open.
     pub fn set_cloud_enabled(&self, on: bool) {
         let Some(cloud) = &self.cloud else {
             return;
@@ -164,7 +208,7 @@ impl Assistant {
         }
         // Before the question is dropped: a suggestion checks this under the state lock.
         cloud.switched_off.fetch_add(1, Ordering::SeqCst);
-        let dropped = self.lock().drop_question();
+        let dropped = self.lock().drop_cloud_question();
         if let Some((pending, change)) = dropped {
             self.stop_speech();
             self.settle_dropped(pending);
@@ -262,12 +306,12 @@ impl Assistant {
 
     /// Question `id` timed out. Nothing runs; a different or settled question is left alone.
     pub fn expire(&self, id: u32) {
-        self.end_question(Some(id), EXPIRED_MESSAGE);
+        self.end_question(Some(id), |_| EXPIRED_MESSAGE);
     }
 
     /// The window was hidden: drop whatever question is open. Nothing runs.
     pub fn drop_pending(&self) {
-        self.end_question(None, HIDDEN_MESSAGE);
+        self.end_question(None, Pending::hidden_message);
     }
 
     /// `Some` if this intent should go to the model. `Ok`: the model to ask and the message
@@ -278,7 +322,12 @@ impl Assistant {
         if !cloud.enabled.load(Ordering::SeqCst) {
             return None;
         }
-        let reason = needs_model(intent, &self.current_config())?;
+        let config = self.current_config();
+        let mut reason = needs_model(intent, &config)?;
+        // An app not found because the list could not be read is not called unknown.
+        if let (Intent::OpenApp { .. }, Err(err)) = (intent, safety::validate(intent, &config)) {
+            reason = self.refusal(err);
+        }
         Some(match cloud.provider.key_status() {
             KeyStatus::Ready => Ok((cloud, reason)),
             KeyStatus::Missing => Err(format!("{reason} {NO_KEY_MESSAGE}")),
@@ -302,11 +351,18 @@ impl Assistant {
         if !cloud.still_on(mark) {
             return self.drop_after_off(text, intent, generation);
         }
-        let (request, epoch) = self.request_for(cloud, sentence);
-        let reply = cloud.provider.ask(&request);
         let audit = |outcome: &ActionResult, decision: &str| {
             self.record_audit_from(text, intent, outcome, Source::Cloud, Some(decision));
         };
+        // Cancelled before the request was built (while the app list was read, say):
+        // nothing is sent.
+        if !self.owns(generation) {
+            let dropped = failed(NOT_SENT_MESSAGE);
+            audit(&dropped, "dropped");
+            return dropped;
+        }
+        let (request, epoch) = self.request_for(cloud, sentence);
+        let reply = cloud.provider.ask(&request);
 
         // Cancelled while we waited: the reply is not shown, spoken, run or remembered. The
         // caller gets a result too, so it must not carry the reply either.
@@ -363,7 +419,7 @@ impl Assistant {
         )
     }
 
-    /// Validate a suggestion and, if it passes, ask the user about it.
+    /// Validate a suggestion and, if it passes, run it at once or ask the user about it.
     fn suggest(
         &self,
         cloud: &Cloud,
@@ -372,45 +428,134 @@ impl Assistant {
         (epoch, mark): (u64, u64),
         command: Command<'_>,
     ) -> ActionResult {
-        let refuse = |intent: &Intent, reason: String, exchange: Exchange| {
-            let refused = failed(reason);
-            self.record_audit_from(
-                command.text,
-                intent,
-                &refused,
-                Source::Cloud,
-                Some("refused"),
-            );
-            cloud.remember(
-                epoch,
-                Exchange {
-                    outcome: "refused",
-                    ..exchange
-                },
-            );
-            self.finish(command.generation, command.intent, refused, command.voice)
-        };
+        // `audited`: what the audit log records instead of `reason`, if anything.
+        let refuse =
+            |intent: &Intent, reason: String, audited: Option<String>, exchange: Exchange| {
+                let refused = failed(reason);
+                self.record_audit_from(
+                    command.text,
+                    intent,
+                    &audited.map_or_else(|| refused.clone(), failed),
+                    Source::Cloud,
+                    Some("refused"),
+                );
+                cloud.remember(
+                    epoch,
+                    Exchange {
+                        outcome: "refused",
+                        ..exchange
+                    },
+                );
+                self.finish(command.generation, command.intent, refused, command.voice)
+            };
         let suggested = match suggested_intent(reply, &cloud.folders) {
             Ok(suggested) => suggested,
-            Err(reason) => return refuse(command.intent, reason, exchange),
+            Err(reason) => return refuse(command.intent, reason, None, exchange),
         };
         let action = match safety::validate(&suggested, &self.current_config()) {
             Ok(action) => action,
-            Err(err) => return refuse(&suggested, err.to_string(), exchange),
+            // Named apps are matched on this PC, as typed ones are, and refused the same way.
+            Err(err) => {
+                let audited = audited_refusal(&err);
+                return refuse(&suggested, self.refusal(err), audited, exchange);
+            }
         };
-        let shown = Shown::of(&suggested, &action);
-        let mut pending = Pending {
+        let pending = Pending {
             id: 0,
             intent: suggested,
             action,
-            exchange,
-            epoch,
+            exchange: Some((exchange, epoch)),
             input: command.text.to_string(),
             asked_at: Instant::now(),
         };
+        if safety::needs_confirmation(&pending.action) {
+            self.ask_user(pending, command, Some((cloud, mark)))
+        } else {
+            self.run_suggestion(pending, cloud, mark, command)
+        }
+    }
 
+    /// Run a validated suggestion that needs no Yes, after checking again, right before it
+    /// runs, that its command still owns the state, cloud use is still on and the window can
+    /// be seen. Once those pass the launch is committed: a cancel from then on disowns the
+    /// command (no state change or result is announced) but does not stop the launch. No
+    /// lock is held while it runs.
+    fn run_suggestion(
+        &self,
+        pending: Pending,
+        cloud: &Cloud,
+        mark: u64,
+        command: Command<'_>,
+    ) -> ActionResult {
+        // First, as it takes no lock and may take a moment.
         if !(self.window_visible)() {
             return self.drop_unasked(pending, command.generation, HIDDEN_MESSAGE);
+        }
+        let (owner, on) = {
+            let inner = self.lock();
+            (inner.generation == command.generation, cloud.still_on(mark))
+        };
+        if !owner {
+            let dropped = failed(DROPPED_MESSAGE);
+            self.settle(pending, "dropped", &dropped, "dropped");
+            return dropped;
+        }
+        if !on {
+            return self.drop_after_off(&pending.input, &pending.intent, command.generation);
+        }
+        let (result, word) = match actions::execute(&pending.action, self.os.as_ref()) {
+            ActionResult::Ok { message } => (
+                ActionResult::Ok {
+                    message: format!("{message} {SUGGESTED_BY}"),
+                },
+                "opened",
+            ),
+            other => (other, "failed"),
+        };
+        self.settle(pending, word, &result, RUN_AT_ONCE);
+        self.finish(command.generation, command.intent, result, command.voice)
+    }
+
+    /// Ask about a typed or spoken command whose action needs a Yes. Ends like a suggestion
+    /// put as a question: `NeedsConfirmation`, or dropped if it cannot be shown.
+    pub(crate) fn ask_about(
+        &self,
+        text: &str,
+        intent: &Intent,
+        action: Action,
+        generation: u64,
+        voice: bool,
+    ) -> ActionResult {
+        let pending = Pending {
+            id: 0,
+            intent: intent.clone(),
+            action,
+            exchange: None,
+            input: text.to_string(),
+            asked_at: Instant::now(),
+        };
+        let command = Command {
+            text,
+            intent,
+            generation,
+            voice,
+        };
+        self.ask_user(pending, command, None)
+    }
+
+    /// Put `pending` to the user, if its command still owns the state and, for a
+    /// suggestion, cloud use is still on (`cloud`: the cloud and the mark taken before
+    /// asking the model).
+    fn ask_user(
+        &self,
+        mut pending: Pending,
+        command: Command<'_>,
+        cloud: Option<(&Cloud, u64)>,
+    ) -> ActionResult {
+        let shown = Shown::of(&pending.intent, &pending.action);
+        let hidden = pending.hidden_message();
+        if !(self.window_visible)() {
+            return self.drop_unasked(pending, command.generation, hidden);
         }
 
         let asked = {
@@ -418,7 +563,7 @@ impl Assistant {
             let next = inner.next_id.checked_add(1);
             if inner.generation != command.generation {
                 Err((pending, NotAsked::Cancelled))
-            } else if !cloud.still_on(mark) {
+            } else if cloud.is_some_and(|(cloud, mark)| !cloud.still_on(mark)) {
                 // Checked under the lock `set_cloud_enabled(false)` takes to drop a question,
                 // after it bumps the mark: either it sees this question or we see the mark.
                 Err((pending, NotAsked::CloudOff))
@@ -442,7 +587,7 @@ impl Assistant {
             Ok(asked) => asked,
             // Cancelled since the ownership check above: as for any late reply.
             Err((pending, NotAsked::Cancelled)) => {
-                let dropped = failed(DROPPED_MESSAGE);
+                let dropped = failed(pending.cancelled_message());
                 self.settle(pending, "dropped", &dropped, "dropped");
                 return dropped;
             }
@@ -463,8 +608,8 @@ impl Assistant {
         });
 
         // Hidden while we were asking: drop it rather than wait unseen.
-        if !(self.window_visible)() && self.end_question(Some(id), HIDDEN_MESSAGE) {
-            return failed(HIDDEN_MESSAGE);
+        if !(self.window_visible)() && self.end_question(Some(id), |_| hidden) {
+            return failed(hidden);
         }
         if command.voice {
             self.speak_question(id, &shown.name);
@@ -488,7 +633,7 @@ impl Assistant {
         step(&mut self.lock().machine, input).ok()
     }
 
-    /// Drop a validated suggestion before any question was shown, and finish the command.
+    /// Drop a validated action before it ran or was asked about, and finish the command.
     fn drop_unasked(&self, pending: Pending, generation: u64, reason: &str) -> ActionResult {
         let dropped = failed(reason);
         self.settle(pending, "dropped", &dropped, "dropped");
@@ -513,9 +658,9 @@ impl Assistant {
         }
     }
 
-    /// Drop question `id` (any question for `None`), return to `Idle` and announce `reason`.
-    /// False if there was no such question.
-    fn end_question(&self, id: Option<u32>, reason: &str) -> bool {
+    /// Drop question `id` (any question for `None`), return to `Idle` and announce the
+    /// `reason` for it. False if there was no such question.
+    fn end_question(&self, id: Option<u32>, reason: impl Fn(&Pending) -> &'static str) -> bool {
         let taken = {
             let mut inner = self.lock();
             inner
@@ -526,7 +671,7 @@ impl Assistant {
             return false;
         };
         self.stop_speech();
-        let dropped = failed(reason);
+        let dropped = failed(reason(&pending));
         self.settle(pending, "dropped", &dropped, "dropped");
         self.end_with(change, &dropped);
         true
@@ -548,21 +693,22 @@ impl Assistant {
         self.settle(pending, "dropped", &dropped, "dropped");
     }
 
-    /// Audit what became of a suggestion and remember the exchange with its outcome word.
+    /// Audit what became of a question or suggestion and, for a suggestion, remember the
+    /// exchange with its outcome word.
     fn settle(&self, pending: Pending, word: &'static str, outcome: &ActionResult, decision: &str) {
         self.record_audit_from(
             &pending.input,
             &pending.intent,
             outcome,
-            Source::Cloud,
+            pending.source(),
             Some(decision),
         );
-        if let Some(cloud) = &self.cloud {
+        if let (Some(cloud), Some((exchange, epoch))) = (&self.cloud, pending.exchange) {
             cloud.remember(
-                pending.epoch,
+                epoch,
                 Exchange {
                     outcome: word,
-                    ..pending.exchange
+                    ..exchange
                 },
             );
         }
@@ -586,7 +732,8 @@ impl Assistant {
     }
 }
 
-/// How a validated suggestion is put to the user.
+/// How a validated action is put to the user. Today only `LaunchInstalled` can need a Yes;
+/// the other forms are kept so a question always shows exactly what would run.
 struct Shown {
     question: &'static str,
     /// Exactly what will run: the app name and its exe, the full path or the full address.
@@ -621,6 +768,21 @@ impl Shown {
                 question: "Open this website?",
                 detail: url.clone(),
                 name: host(url).to_string(),
+            },
+            Action::OpenThisPc => Self {
+                question: "Open This PC?",
+                detail: "This PC".into(),
+                name: "This PC".into(),
+            },
+            // Only system tools and installers are asked about: the listed name, and the
+            // program it starts when that is known.
+            Action::LaunchInstalled { name, target, .. } => Self {
+                question: "Open this system tool?",
+                detail: match target {
+                    Some(target) => format!("{name}: {}", target.display()),
+                    None => name.clone(),
+                },
+                name: name.clone(),
             },
         }
     }

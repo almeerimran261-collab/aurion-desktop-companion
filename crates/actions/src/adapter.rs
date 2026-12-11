@@ -10,4 +10,8 @@ pub trait OsAdapter {
     fn open_path(&self, path: &Path) -> io::Result<()>;
     /// Open an http(s) URL in the default browser.
     fn open_url(&self, url: &str) -> io::Result<()>;
+    /// Start an entry of the installed-app list by its id, with no arguments.
+    fn launch_installed(&self, id: &str) -> io::Result<()>;
+    /// Open the This PC folder.
+    fn open_this_pc(&self) -> io::Result<()>;
 }

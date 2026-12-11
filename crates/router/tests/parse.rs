@@ -94,6 +94,67 @@ fn paths_keep_their_exact_spacing() {
 }
 
 #[test]
+fn drive_phrases_open_the_drive_root() {
+    let d = Intent::OpenFolder {
+        path: r"D:\".into(),
+    };
+    for text in [
+        "open D drive",
+        "open the d drive",
+        "open drive D",
+        "open d:",
+        "go to D drive",
+        "Open D-drive.",
+        "open the D drive folder",
+        "open D:\\",
+        "open the D: drive",
+        "open \"D:\"",
+        "open 'D:\\'",
+        "open D:\\.",
+    ] {
+        assert_eq!(parse(text), d, "{text}");
+    }
+}
+
+#[test]
+fn a_bare_letter_is_not_a_drive() {
+    assert_eq!(parse("open D"), app("d"));
+    assert_eq!(parse("open D:\\work"), app("d:\\work"));
+}
+
+#[test]
+fn explorer_phrases_open_the_file_explorer_app() {
+    for text in [
+        "open file explorer",
+        "Open File Explorer.",
+        "open   explorer",
+        "open explorer!",
+        "open file explorer?",
+    ] {
+        assert_eq!(parse(text), app("file explorer"), "{text}");
+    }
+    assert_eq!(parse("open file D:\\explorer"), file("D:\\explorer"));
+    assert_eq!(
+        parse("open file C:\\docs\\notes.txt"),
+        file("C:\\docs\\notes.txt")
+    );
+}
+
+#[test]
+fn this_pc_phrases() {
+    for text in ["open this pc", "open This PC.", "open my computer"] {
+        assert_eq!(parse(text), Intent::OpenThisPc, "{text}");
+    }
+}
+
+#[test]
+fn other_words_are_not_drives() {
+    for text in ["open google drive", "open onedrive", "open ab drive"] {
+        assert!(!matches!(parse(text), Intent::OpenFolder { .. }), "{text}");
+    }
+}
+
+#[test]
 fn messy_text_never_panics() {
     for input in [
         "İ open",

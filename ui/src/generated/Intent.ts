@@ -3,4 +3,4 @@
 /**
  * A parsed user request. Produced by the router, not yet trusted.
  */
-export type Intent = { "type": "OpenApp", name: string, } | { "type": "OpenFolder", path: string, } | { "type": "OpenFile", path: string, } | { "type": "OpenSite", target: string, } | { "type": "Cancel" } | { "type": "Unknown", raw: string, };
+export type Intent = { "type": "OpenApp", name: string, } | { "type": "OpenFolder", path: string, } | { "type": "OpenFile", path: string, } | { "type": "OpenSite", target: string, } | { "type": "OpenThisPc" } | { "type": "Cancel" } | { "type": "Unknown", raw: string, };

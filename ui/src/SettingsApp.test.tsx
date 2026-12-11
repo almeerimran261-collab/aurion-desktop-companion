@@ -11,6 +11,8 @@ vi.mock("./tauriApi", () => ({
   getSettings: api.getSettings,
   saveSettings: vi.fn(),
   hasApiKey: vi.fn(async () => false),
+  getVoiceStatus: vi.fn(async () => ({ engine: "natural", detail: "" })),
+  previewVoice: vi.fn(),
   setApiKey: vi.fn(),
   deleteApiKey: vi.fn(),
   clearChat: vi.fn(),

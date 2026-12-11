@@ -1,6 +1,7 @@
 import type { UserSettings } from "../generated/UserSettings";
 import { useSettings } from "../hooks/useSettings";
 import { CloudSettings } from "./CloudSettings";
+import { VoiceSettings } from "./VoiceSettings";
 
 interface Props {
   onClose: () => void;
@@ -8,7 +9,7 @@ interface Props {
 }
 
 export function SettingsView({ onClose, onChatCleared }: Props) {
-  const { settings, savedCloud, warning, error, saving, update, save } = useSettings();
+  const { settings, savedCloud, savedVoice, warning, error, saving, update, save } = useSettings();
 
   if (!settings) {
     return (
@@ -62,6 +63,12 @@ export function SettingsView({ onClose, onChatCleared }: Props) {
         />
         Start Milo when I sign in to Windows
       </label>
+
+      <VoiceSettings
+        voice={settings.voice}
+        savedVoice={savedVoice ?? settings.voice}
+        onChange={(voice) => edit({ voice })}
+      />
 
       <h3>Apps</h3>
       <p className="hint">Give a name and the full path to the .exe, e.g. C:\Tools\app.exe</p>

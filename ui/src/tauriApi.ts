@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import type { ActionResult } from "./generated/ActionResult";
 import type { SettingsSnapshot } from "./generated/SettingsSnapshot";
 import type { UserSettings } from "./generated/UserSettings";
+import type { VoiceStatus } from "./generated/VoiceStatus";
 import type { AssistantEvent } from "./generated/AssistantEvent";
 
 /** Must match `EVENT_NAME` in src-tauri. */
@@ -81,4 +82,14 @@ export function openSettings(): Promise<void> {
 /** Called when the chat is cleared from any window. Resolves to an unsubscribe function. */
 export function onChatCleared(callback: () => void): Promise<() => void> {
   return listen(CHAT_CLEARED_EVENT, () => callback());
+}
+
+/** Which voice engine is in use and why. Settings window only. */
+export function getVoiceStatus(): Promise<VoiceStatus> {
+  return invoke<VoiceStatus>("get_voice_status");
+}
+
+/** Speak a short sentence with the saved voice. Settings window only. */
+export function previewVoice(): Promise<void> {
+  return invoke<void>("preview_voice");
 }

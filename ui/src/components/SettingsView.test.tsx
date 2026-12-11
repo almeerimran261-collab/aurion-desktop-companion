@@ -12,6 +12,8 @@ vi.mock("../tauriApi", () => ({
   getSettings: api.getSettings,
   saveSettings: api.saveSettings,
   hasApiKey: vi.fn(async () => false),
+  getVoiceStatus: vi.fn(async () => ({ engine: "natural", detail: "" })),
+  previewVoice: vi.fn(),
   setApiKey: vi.fn(),
   deleteApiKey: vi.fn(),
 }));
@@ -280,5 +282,17 @@ describe("SettingsView", () => {
     await userEvent.click(screen.getByRole("button", { name: "Back" }));
 
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("saves the chosen voice with the other settings", async () => {
+    loaded(base);
+    render(<SettingsView onClose={vi.fn()} />);
+    await userEvent.selectOptions(await screen.findByLabelText("Voice"), "emma");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(api.saveSettings).toHaveBeenCalledExactlyOnceWith({ ...base.settings, voice: "emma" }),
+    );
+    expect(screen.getByRole("button", { name: "Preview" })).toBeEnabled();
   });
 });

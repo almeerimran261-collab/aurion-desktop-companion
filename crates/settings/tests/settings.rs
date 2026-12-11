@@ -565,3 +565,52 @@ fn cloud_enabled_survives_save_and_load() {
     save(&path, &s).unwrap();
     assert!(load(&path).settings.cloud_enabled);
 }
+
+// ---------- natural voice ----------
+
+#[test]
+fn file_without_voice_loads_heart_without_a_warning() {
+    let dir = TempDir::new().unwrap();
+    let path = settings_path(&dir);
+    fs::write(&path, br#"{"shortcut":"Ctrl+Alt+A"}"#).unwrap();
+
+    let snap = load(&path);
+
+    assert_eq!(snap.settings.voice, contracts::NaturalVoice::Heart);
+    assert_eq!(snap.warning, None);
+}
+
+#[test]
+fn unknown_voice_loads_heart_and_the_file_is_not_set_aside() {
+    let dir = TempDir::new().unwrap();
+    let path = settings_path(&dir);
+    let exe = exe_in(&dir, "tool.exe");
+    let file = serde_json::json!({ "voice": "nobody", "apps": [{ "name": "tool", "path": exe }] });
+    fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+
+    let snap = load(&path);
+
+    assert_eq!(snap.settings.voice, contracts::NaturalVoice::Heart);
+    assert_eq!(snap.settings.apps, vec![app("tool", &exe)]);
+    assert_eq!(snap.warning, None);
+    assert!(path.exists());
+    assert!(!PathBuf::from(format!("{}.bad", path.display())).exists());
+}
+
+#[test]
+fn each_voice_survives_save_and_load() {
+    for voice in [
+        contracts::NaturalVoice::Heart,
+        contracts::NaturalVoice::Adam,
+        contracts::NaturalVoice::Emma,
+    ] {
+        let dir = TempDir::new().unwrap();
+        let path = settings_path(&dir);
+        let s = UserSettings {
+            voice,
+            ..UserSettings::default()
+        };
+        save(&path, &s).unwrap();
+        assert_eq!(load(&path).settings.voice, voice);
+    }
+}

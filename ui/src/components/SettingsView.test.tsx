@@ -19,7 +19,7 @@ vi.mock("../tauriApi", () => ({
 import { SettingsView } from "./SettingsView";
 
 const base: SettingsSnapshot = {
-  settings: { shortcut: "Ctrl+Alt+A", apps: [], sites: [], push_to_talk: "Ctrl+Alt+V", speak_replies: true, start_with_windows: false, cloud_enabled: false },
+  settings: { shortcut: "Ctrl+Alt+A", apps: [], sites: [], push_to_talk: "Ctrl+Alt+V", speak_replies: true, start_with_windows: false, cloud_enabled: false, voice: "heart" },
   warning: null,
 };
 
@@ -43,6 +43,7 @@ describe("SettingsView", () => {
         speak_replies: true,
         start_with_windows: false,
         cloud_enabled: false,
+        voice: "heart",
       },
       warning: null,
     });
@@ -74,6 +75,7 @@ describe("SettingsView", () => {
         speak_replies: true,
         start_with_windows: false,
         cloud_enabled: false,
+        voice: "heart",
       }),
     );
   });
@@ -91,6 +93,7 @@ describe("SettingsView", () => {
         speak_replies: true,
         start_with_windows: false,
         cloud_enabled: false,
+        voice: "heart",
       },
       warning: null,
     });
@@ -109,6 +112,7 @@ describe("SettingsView", () => {
         speak_replies: true,
         start_with_windows: false,
         cloud_enabled: false,
+        voice: "heart",
       }),
     );
   });
@@ -188,6 +192,7 @@ describe("SettingsView", () => {
         speak_replies: false,
         start_with_windows: true,
         cloud_enabled: false,
+        voice: "heart",
       }),
     );
   });
@@ -210,6 +215,7 @@ describe("SettingsView", () => {
         speak_replies: true,
         start_with_windows: false,
         cloud_enabled: false,
+        voice: "heart",
       }),
     );
   });
@@ -227,6 +233,7 @@ describe("SettingsView", () => {
       expect(api.saveSettings).toHaveBeenCalledExactlyOnceWith({
         ...base.settings,
         cloud_enabled: true,
+        voice: "heart",
       }),
     );
   });

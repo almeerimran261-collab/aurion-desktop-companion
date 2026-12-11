@@ -27,7 +27,7 @@ describe("SettingsApp", () => {
     api.onAssistantEvent.mockClear();
     api.close.mockReset().mockResolvedValue(undefined);
     api.getSettings.mockReset().mockResolvedValue({
-      settings: { shortcut: "Ctrl+Alt+A", apps: [], sites: [], push_to_talk: "Ctrl+Alt+V", speak_replies: true, start_with_windows: false, cloud_enabled: false },
+      settings: { shortcut: "Ctrl+Alt+A", apps: [], sites: [], push_to_talk: "Ctrl+Alt+V", speak_replies: true, start_with_windows: false, cloud_enabled: false, voice: "heart" },
       warning: null,
     });
   });

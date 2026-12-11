@@ -129,4 +129,103 @@ describe("VoiceSettings", () => {
     show();
     expect(await screen.findByRole("alert")).toHaveTextContent("no status");
   });
+
+  it("keeps polling after a failed check while loading", async () => {
+    vi.useFakeTimers();
+    api.getVoiceStatus
+      .mockResolvedValueOnce({ engine: "system", detail: LOADING })
+      .mockRejectedValueOnce(new Error("blip"))
+      .mockResolvedValue({ engine: "natural", detail: "Natural voice ready." });
+    show();
+    await act(async () => {});
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent("blip");
+    expect(screen.getByText(LOADING)).toBeInTheDocument();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(screen.getByText("Natural voice ready.")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("waits 2 seconds after a check finishes, not after it starts", async () => {
+    vi.useFakeTimers();
+    let finish: (v: { engine: "system"; detail: string }) => void = () => {};
+    api.getVoiceStatus
+      .mockResolvedValueOnce({ engine: "system", detail: LOADING })
+      .mockReturnValueOnce(new Promise((r) => (finish = r)))
+      .mockResolvedValue({ engine: "natural", detail: "Natural voice ready." });
+    show();
+    await act(async () => {});
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(api.getVoiceStatus).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(6000);
+    });
+    expect(api.getVoiceStatus).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      finish({ engine: "system", detail: LOADING });
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(api.getVoiceStatus).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not set state or poll when unmounted while a check is pending", async () => {
+    vi.useFakeTimers();
+    let finish: (v: { engine: "system"; detail: string }) => void = () => {};
+    api.getVoiceStatus.mockReturnValue(new Promise((r) => (finish = r)));
+    const { unmount } = render(<VoiceSettings voice="heart" savedVoice="heart" onChange={vi.fn()} />);
+    unmount();
+    await act(async () => {
+      finish({ engine: "system", detail: LOADING });
+      await vi.advanceTimersByTimeAsync(10000);
+    });
+    expect(api.getVoiceStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores a second click while a preview is pending", async () => {
+    let finish: () => void = () => {};
+    api.previewVoice.mockReturnValue(new Promise<void>((r) => (finish = r)));
+    show();
+    await screen.findByText("Natural voice ready.");
+    const button = screen.getByRole("button", { name: "Preview" });
+    await userEvent.dblClick(button);
+    expect(api.previewVoice).toHaveBeenCalledOnce();
+    expect(button).toBeDisabled();
+    await act(async () => finish());
+    expect(button).toBeEnabled();
+  });
+
+  it("does not throw when unmounted during a pending preview", async () => {
+    let fail: (e: unknown) => void = () => {};
+    api.previewVoice.mockReturnValue(new Promise<void>((_, r) => (fail = r)));
+    const { unmount } = render(<VoiceSettings voice="heart" savedVoice="heart" onChange={vi.fn()} />);
+    await screen.findByText("Natural voice ready.");
+    await userEvent.click(screen.getByRole("button", { name: "Preview" }));
+    unmount();
+    await act(async () => fail("late"));
+  });
+
+  it("links the unsaved hint to the disabled Preview button", async () => {
+    show("adam", "heart");
+    await screen.findByText("Natural voice ready.");
+    const hint = screen.getByText(/Click Save to hear this voice/);
+    expect(screen.getByRole("button", { name: "Preview" })).toHaveAccessibleDescription(hint.textContent ?? "");
+  });
+
+  it("clears a stale preview error when the voice changes or is saved", async () => {
+    api.previewVoice.mockRejectedValue("boom");
+    const { rerender } = render(<VoiceSettings voice="heart" savedVoice="heart" onChange={vi.fn()} />);
+    await screen.findByText("Natural voice ready.");
+    await userEvent.click(screen.getByRole("button", { name: "Preview" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("boom");
+    rerender(<VoiceSettings voice="adam" savedVoice="heart" onChange={vi.fn()} />);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
 });

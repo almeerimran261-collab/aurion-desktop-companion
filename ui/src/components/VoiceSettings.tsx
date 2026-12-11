@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { NaturalVoice } from "../generated/NaturalVoice";
 import type { VoiceStatus } from "../generated/VoiceStatus";
 import * as api from "../tauriApi";
@@ -34,13 +34,34 @@ export function VoiceSettings({ voice, savedVoice = voice, onChange }: Props) {
   const [status, setStatus] = useState<VoiceStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
+  const [previewing, setPreviewing] = useState(false);
+  const mounted = useRef(true);
+  const previewCall = useRef(0);
 
   const loading = status !== null && isLoading(status);
+  const unsaved = voice !== savedVoice;
 
-  // No event says the voice finished loading, so ask again until it has.
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  // A stale preview failure is about a voice that is no longer on screen.
+  useEffect(() => {
+    setPreviewError(null);
+  }, [voice, savedVoice]);
+
+  // No event says the voice finished loading, so ask again until it has. A failed check
+  // keeps the last known status and, if that was loading, keeps asking.
   useEffect(() => {
     let disposed = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let wasLoading = false;
+    const later = () => {
+      if (!disposed && wasLoading) timer = setTimeout(check, POLL_MS);
+    };
     const check = () => {
       api
         .getVoiceStatus()
@@ -48,10 +69,13 @@ export function VoiceSettings({ voice, savedVoice = voice, onChange }: Props) {
           if (disposed) return;
           setStatus(next);
           setError(null);
-          if (isLoading(next)) timer = setTimeout(check, POLL_MS);
+          wasLoading = isLoading(next);
+          later();
         })
         .catch((err: unknown) => {
-          if (!disposed) setError(message(err));
+          if (disposed) return;
+          setError(message(err));
+          later();
         });
     };
     check();
@@ -62,15 +86,18 @@ export function VoiceSettings({ voice, savedVoice = voice, onChange }: Props) {
   }, []);
 
   async function preview() {
+    if (previewing) return;
+    const call = ++previewCall.current;
+    setPreviewing(true);
     setPreviewError(null);
     try {
       await api.previewVoice();
     } catch (err) {
-      setPreviewError(message(err));
+      if (mounted.current && call === previewCall.current) setPreviewError(message(err));
+    } finally {
+      if (mounted.current && call === previewCall.current) setPreviewing(false);
     }
   }
-
-  const unsaved = voice !== savedVoice;
 
   return (
     <>
@@ -88,9 +115,14 @@ export function VoiceSettings({ voice, savedVoice = voice, onChange }: Props) {
           {status.detail}
         </p>
       )}
-      {unsaved && <p className="hint">Click Save to hear this voice.</p>}
+      {unsaved && <p id="voice-unsaved" className="hint">Click Save to hear this voice.</p>}
       <div className="row">
-        <button type="button" disabled={unsaved} onClick={() => void preview()}>
+        <button
+          type="button"
+          disabled={unsaved || previewing}
+          aria-describedby={unsaved ? "voice-unsaved" : undefined}
+          onClick={() => void preview()}
+        >
           Preview
         </button>
       </div>

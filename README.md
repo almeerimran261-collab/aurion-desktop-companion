@@ -1,7 +1,7 @@
 # Milo — Personal AI Desktop Companion
 
 A Windows desktop assistant built with **Tauri 2 + Rust** and a **React/TypeScript** UI.
-Type a command such as `open github`, `open notepad` or `open folder D:\work`, and Milo opens it, showing its state (Idle, Listening, Processing, Speaking, Confirming, Error) and always reporting exactly what happened.
+Type a command such as `open github`, `open notepad` or `open folder D:\work`, and Milo opens it, showing its state (Idle, Listening, Processing, Speaking, Confirming, Error) and always reporting exactly what happened. Milo lives in a small frosted-glass [island](#the-island) at the top of your screen that appears only when you summon it; Settings has its own window.
 
 **Status:** Milestone 4 (cloud model, optional and off by default). Typed or spoken commands, with answers and suggestions from a [cloud model](#cloud-model-optional) if you turn it on; the VS Code explainer comes in a later milestone. See the [design](docs/superpowers/specs/2026-12-02-milo-design.md) and [architecture](docs/architecture.md).
 
@@ -17,9 +17,23 @@ Type a command such as `open github`, `open notepad` or `open folder D:\work`, a
 | `open this pc`, `open my computer` | Opens This PC |
 | `open file D:\notes.txt` | Opens the file, but only documents, pictures, audio and video (e.g. `.txt`, `.pdf`, `.docx`, `.png`, `.mp3`). Anything else, including programs and scripts, is refused. |
 | `cancel`, `stop`, `never mind` | Returns the display to Idle (to stop a recording or recognition, use `Esc` or the Cancel button) |
-| `Ctrl+Alt+A` (anywhere) | Shows Milo with the command box focused; press again to hide. Change it in Settings. |
+| `Ctrl+Alt+A` (anywhere) | Shows the island with the command box focused; press again to hide. Change it in Settings. |
 | Hold `Ctrl+Alt+V`, speak, release | Voice command (see below). Change the key in Settings. |
-| `Esc` | Cancels a recording, recognition, running command or spoken reply, or drops an open question; hides the window when idle. It cannot stop something that is [already opening](#what-runs-at-once-and-what-asks) |
+| `Esc` | Cancels a recording, recognition, running command or spoken reply, or drops an open question; hides the island when idle. It cannot stop something that is [already opening](#what-runs-at-once-and-what-asks) |
+
+## The island
+
+Milo's window is a small borderless island with a frosted-glass look. Nothing is on screen until you summon it, and it gets out of the way again.
+
+- **Summon it** with `Ctrl+Alt+A`, by holding the push-to-talk key (`Ctrl+Alt+V`), or with the tray icon. The first two keys can be changed in Settings. When you start Milo yourself, the island shows once so you can see it is running. When Windows starts Milo at sign-in it stays hidden in the tray.
+- **Where it appears:** at the top centre of the screen that holds the mouse pointer, a small gap below the top edge. It cannot be moved. It is always exactly as big as what it shows (at most 60 percent of the screen's work area; a long answer or question detail scrolls inside it, and the Yes and No buttons stay in view).
+- **What it shows:** the command box; a "Microphone is on" indicator while listening; what Milo is doing; a short result; a failure; a Yes/No question with the full detail; or an answer from the cloud model with a **Clear chat** button.
+- **Esc** cancels what is running or drops an open question; when nothing is running it hides the island. A **Cancel** button does the same with the mouse.
+- **It hides itself** about 4 seconds after a result that needed nothing from you, and when you click another window while it is idle. It never hides by itself while a question, an answer, a failure or the microphone indicator is showing.
+- **Settings** is a separate normal window. Open it with the gear (⚙) on the island or with **Settings** in the tray menu. Only one Settings window exists; asking again brings it to the front. Closing it does not quit Milo, and it never shows questions or the microphone indicator.
+- **Reduced motion:** the island's grow and shrink animation is switched off when Windows asks for reduced motion.
+
+The screenshots of the old window were removed; screenshots of the island are to be retaken.
 
 ## What runs at once, and what asks
 
@@ -101,7 +115,7 @@ Names Milo reads differently:
 
 ### Adding your own apps and sites
 
-Open **Settings** in the panel. Under *Apps* click **Add app**, give it a name and the full path to its `.exe` (for example `C:\Tools\app.exe`), then **Save**. After that `open <name>` works immediately and runs without a question. Sites work the same way with a full `https://` address. You only need this for programs that are not in the [installed-app list](#installed-apps), or to give one your own name. Milo can start the built-in apps, the ones you enter here and installed apps; it never runs a program from a path you or the model type, and never passes it arguments of its own. (Web addresses, folders and documents can also be opened by typing them in full, subject to the safety checks.) Settings are stored in `%APPDATA%\dev.milo.desktop\settings.json`.
+Open **Settings** (the gear on the island, or the tray menu). Under *Apps* click **Add app**, give it a name and the full path to its `.exe` (for example `C:\Tools\app.exe`), then **Save**. After that `open <name>` works immediately and runs without a question. Sites work the same way with a full `https://` address. You only need this for programs that are not in the [installed-app list](#installed-apps), or to give one your own name. Milo can start the built-in apps, the ones you enter here and installed apps; it never runs a program from a path you or the model type, and never passes it arguments of its own. (Web addresses, folders and documents can also be opened by typing them in full, subject to the safety checks.) Settings are stored in `%APPDATA%\dev.milo.desktop\settings.json`.
 
 Network folders and files are refused: a path written as `\\server\share`, and also one that only leads to a share, such as a drive letter mapped to a network share or a link to one. Milo checks where the path really leads before opening it. Local drives and folders open as usual. (The check is tested on the resolved path; it has not been tried with a real mapped drive.)
 
@@ -214,6 +228,28 @@ A person runs these. Which apps are installed differs per PC: record what you us
 | One spoken command, for example "open this pc" | It runs at once and the result is read out | |
 | `open banana` (cloud off) | "I don't know an app called "banana"."; nothing opens | |
 
+## Manual checks (island window)
+
+A person runs these, with the app built and started by hand. **Not yet run.** Nothing about the island's look, transparency, focus or multi-monitor behaviour has been confirmed on a real screen; record what happened next to each box.
+
+- [ ] Summon with `Ctrl+Alt+A`: the island appears at the top centre with the command box focused, and typing works at once.
+- [ ] Summon by voice (hold `Ctrl+Alt+V`): the island appears, the "Microphone is on" indicator shows, and it stays until the result is ready. Check that this island can take focus, so `Esc` works.
+- [ ] Type `open notepad`: the result shows, Notepad opens, and the island hides itself after about 4 seconds.
+- [ ] A Yes/No question (`open powershell`): the full detail shows with **No** focused; the island does not hide while it waits.
+- [ ] A long answer from the cloud model: the island stops at 60 percent of the screen height, the text scrolls inside it, and **Clear chat** is reachable.
+- [ ] A failure (for example `open banana` with cloud use off): it stays until `Esc` or the next command.
+- [ ] Click another window while the island is idle: it hides.
+- [ ] Click another window while a question is open: it stays up.
+- [ ] The microphone indicator while listening: visible the whole time the microphone is on.
+- [ ] Two monitors: the island appears on the screen that holds the mouse pointer, and does not jump to another screen when it grows.
+- [ ] Windows "reduced motion" (Settings > Accessibility > Visual effects > Animation effects off): the island changes size without animating.
+- [ ] Settings opens from the gear on the island and from the tray menu; a second request brings the same window to the front; closing it does not quit Milo.
+- [ ] Clear chat in Settings while an answer shows on the island: the answer goes away.
+- [ ] Quit from the tray works with the island and Settings both open.
+- [ ] The island leaves no invisible area that blocks clicks: click just outside its visible edge, below it and beside it, and check the window underneath receives the click.
+- [ ] Frosted glass: the text is readable over a light, a dark and a busy background, in Windows light and dark mode.
+- [ ] Start Milo from the Start menu: the island shows once. Start it with Windows at sign-in: nothing shows until you summon it.
+
 ## Coming from AURION
 
 Milo is the new name of AURION. Quit AURION before starting Milo, because both use the same keyboard shortcuts.
@@ -240,7 +276,7 @@ pnpm.cmd -C ui install
 pnpm.cmd -C ui tauri dev
 ```
 
-The window hides to the system tray when closed; use the tray menu's **Quit** to exit.
+The island hides to the system tray when it goes away; use the tray menu's **Quit** to exit. Closing the Settings window only closes it.
 
 ## Test
 
@@ -274,8 +310,8 @@ The installer appears in `target/release/bundle/nsis/`.
 
 - [ ] Install the `.exe` from the folder above.
 - [ ] Launch Milo from the Start menu.
-- [ ] The window and the tray icon both show.
-- [ ] `Ctrl+Alt+A` summons the window.
+- [ ] The island shows once at launch, and the tray icon shows.
+- [ ] `Ctrl+Alt+A` summons the island.
 - [ ] `open notepad` works.
 - [ ] Changing a setting and saving it in Settings works.
 - [ ] Tick "Start Milo when I sign in to Windows", sign out and back in, and check that Milo starts in the tray without a window.
@@ -313,8 +349,8 @@ crates/voice       recording, offline speech recognition (whisper.cpp) and text 
 crates/llm         cloud model interface, Groq adapter and API key storage
 crates/core        state machine and the command pipeline
 tools              fetch-whisper.ps1, the one-time voice setup script
-src-tauri          Tauri shell: window, tray, commands
-ui                 React panel
+src-tauri          Tauri shell: island and Settings windows, tray, commands
+ui                 React: the island and the Settings screen
 ```
 
 ## Contributing

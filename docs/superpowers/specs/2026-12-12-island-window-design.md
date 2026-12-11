@@ -1,6 +1,6 @@
 # Milo: the island window (design)
 
-Date: 2026-12-12 · Status: draft, waiting for approval · Builds on `2026-12-08-easier-commands-design.md`
+Date: 2026-12-12 · Status: implemented on branch `feature/island-window`, awaiting hand check · Builds on `2026-12-08-easier-commands-design.md`
 
 Items marked **(proposed)** were filled in by the writer and are open to correction. Everything else was decided by the team.
 

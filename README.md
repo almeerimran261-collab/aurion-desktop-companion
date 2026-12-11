@@ -115,17 +115,17 @@ Names Milo reads differently:
 
 ### Natural voice (optional)
 
-Milo speaks with the Windows voice until you install a better one. The natural voice is Kokoro, which runs on your own computer; no text is sent anywhere to speak it.
+Milo speaks with the Windows voice until a better one is installed. The natural voice is Kokoro, which runs on your own computer; no text is sent anywhere to speak it.
 
-1. One-time setup: run `powershell -NoProfile -ExecutionPolicy Bypass -File tools\fetch-voice.ps1` (see [tools/README.md](tools/README.md)). It downloads about 132 MB once, checks it, and installs six small files into `%APPDATA%\dev.milo.desktop\voice\kokoro\`.
-2. Open **Settings**, pick a voice (Heart, Adam or Emma), and use **Preview** to hear it.
-3. Until the files are installed, or if they fail to load, Milo keeps using the Windows voice, and Settings says why.
+1. One-time setup: run `powershell -NoProfile -ExecutionPolicy Bypass -File tools\fetch-voice.ps1` (see [tools/README.md](tools/README.md)). It downloads about 132 MB once, checks it, and installs six files (mostly the 114 MB model) into `%APPDATA%\dev.milo.desktop\voice\kokoro\`.
+2. Restart Milo. It loads the natural voice in the background a couple of seconds after start-up; until then, and whenever the files are missing or fail to load, the Windows voice speaks.
+3. Open **Settings**. The status line under the **Voice** dropdown says which voice is in use and why (for example, which files are missing). Pick Heart, Adam or Emma and click Save, then **Preview** to hear the saved voice.
 
-Honest limits:
+Honest limits (none of this has been measured on a real machine yet):
 
-- Speech is generated at roughly real-time speed on an ordinary computer, so a long reply takes about as long to generate as to say. Speed has not been measured on a real machine yet.
-- **Esc** or **Cancel** takes effect at the end of the sentence being generated, not in the middle of a word.
-- Pronunciation comes from a word list, not from a rules engine (the GPL-licensed espeak-ng is deliberately not used). A few unusual names may be respelled or skipped, and tense or plural endings of words not in the list may be dropped.
+- Speech is generated at roughly real-time speed on an ordinary computer, so a long reply takes about as long to generate as to say.
+- **Esc** or **Cancel** takes effect at the end of the sentence being generated (about 1 to 2 seconds), not in the middle of a word. A new reply interrupts the one still being spoken.
+- Pronunciation comes from a word list, not from a rules engine (the GPL-licensed espeak-ng is deliberately not used). A word that is not in the list is replaced by its base form ("opened" becomes "open") or a respelling ("PDF" becomes "P D F"); if neither works it is skipped. So a few unusual names may be respelled or skipped, and tense or plural endings of unknown words may be dropped.
 
 Licences for the voice model and its runtime are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
@@ -234,10 +234,10 @@ A person runs these with their own key. Replies come from a model, so wording an
 NOT yet run on a real machine. A person runs these after `tools\fetch-voice.ps1`:
 
 - [ ] `powershell -NoProfile -ExecutionPolicy Bypass -File tools\fetch-voice.ps1` ends with `Voice is set up.`, and `-VerifyOnly` prints `OK` for six files.
-- [ ] Settings shows the natural voice as in use; Preview speaks "Hi, I'm Milo. This is how I sound." in Heart, Adam and Emma.
+- [ ] Restart Milo; after a few seconds Settings says it is using the natural voice; Preview speaks "Hi, I'm Milo. This is how I sound." in Heart, Adam and Emma.
 - [ ] A voice command is answered aloud in the chosen voice. Note how long a sentence takes to start and to finish.
 - [ ] Esc during a long reply stops it by the end of the current sentence.
-- [ ] Rename or remove the `kokoro` folder, restart Milo: it still starts, speaks with the Windows voice, and Settings explains why.
+- [ ] Rename or remove the `kokoro` folder, restart Milo: it still starts, speaks with the Windows voice, and the Settings status line explains why.
 
 ## Manual checks (easier commands)
 

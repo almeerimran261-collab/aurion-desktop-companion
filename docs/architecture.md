@@ -51,7 +51,12 @@ Rust is the source of truth. `cargo test -p contracts` regenerates the TypeScrip
 
 ### Natural voice
 
-`TtsEngine` has two implementations in the `voice` crate: the Windows voice (`SystemTts`) and Kokoro (offline, sherpa-onnx, int8 model, pronunciation from the two shipped lexicons; espeak-ng is deliberately not used). The speaker the app holds is swappable at run time, so saving a new voice in Settings applies at once. At start-up the app looks in `%APPDATA%\dev.milo.desktop\voice\kokoro\`; if the files are missing or fail to load it keeps the Windows voice and reports the reason to Settings (`get_voice_status`). Start-up never fails because of the voice. `speak` blocks until done or stopped, and a `stop` after `speak` was entered always wins; synthesis checks for stop between sentences. The voice is a closed enum (Heart, Adam, Emma) held in the settings; the commands that read the status and preview a voice are granted to the Settings window only. `tools/fetch-voice.ps1` installs the files (see `tools/README.md`).
+`TtsEngine` has two implementations in the `voice` crate: the Windows voice (`SystemTts`) and Kokoro (`KokoroTts`: offline, sherpa-onnx, int8 model; pronunciation from the two shipped lexicons, with words missing from them replaced by a base form or a respelling, else skipped; espeak-ng is deliberately not used). The assistant is handed a `Speaker` (`src-tauri/src/natural_voice.rs`) that starts with the Windows voice and swaps to Kokoro once it is loaded.
+
+- Start-up: the Windows voice speaks at once. A background thread (`milo-natural-voice`) checks `%APPDATA%\dev.milo.desktop\voice\kokoro\` and loads Kokoro (about 2 seconds, off the main thread). If files are missing or loading fails, or even panics, the Windows voice stays and the reason is kept as the status. Start-up never waits for or fails because of the voice.
+- Settings: `get_voice_status` returns the engine in use (`natural` or `system`) and a detail sentence, which the Voice section shows. `preview_voice` stops current speech and speaks a fixed line with the saved voice. Both commands are granted to the Settings window only, not the island. Saving a new voice applies at once, also if it is saved while loading.
+- Speaking: `speak` blocks until done or stopped, and a `stop` issued after `speak` was entered always wins. Kokoro generates a sentence at a time and checks for stop between sentences, so stop takes effect at the end of the current sentence (about 1 to 2 seconds). A new reply interrupts the one still being spoken.
+- The voice is a closed enum (Heart, Adam, Emma) held in the settings. `tools/fetch-voice.ps1` installs the files (see `tools/README.md`).
 
 ## Flow
 

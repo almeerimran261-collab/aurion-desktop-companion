@@ -68,7 +68,7 @@ Milo can speak with Kokoro, a small voice model that runs on your own computer. 
 4. Extracts only six files by name and checks each one's size: `model.int8.onnx` (114,202,993 bytes), `voices.bin` (28,200,960 bytes), `tokens.txt` (687 bytes), `lexicon-us-en.txt`, `lexicon-gb-en.txt` and `LICENSE` (the last three just must not be empty). It installs them into `%APPDATA%\dev.milo.desktop\voice\kokoro\`.
 5. Deletes the temporary folder and prints `Voice is set up.`
 
-It never runs anything it downloaded. The archive also holds an `espeak-ng-data` folder (GPL-3.0); it is never extracted or copied, and Milo does not use it.
+The install is all or nothing: files already there are set aside first, and if anything fails they are all put back and any new file is removed. It looks for `tar.exe` before downloading, so a missing one stops it at once. It never runs anything it downloaded. The archive also holds an `espeak-ng-data` folder (GPL-3.0); it is never extracted or copied, and Milo does not use it.
 
 ### How to run it
 

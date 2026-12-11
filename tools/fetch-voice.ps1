@@ -230,6 +230,7 @@ function Invoke-VoiceSetup {
     $tmp = Join-Path ([IO.Path]::GetTempPath()) ('milo-voice-dl-' + [guid]::NewGuid().ToString('N'))
     try {
         if (-not $archivePin.Url.StartsWith('https://', [StringComparison]::OrdinalIgnoreCase)) { throw "Refusing non-HTTPS url: $($archivePin.Url)" }
+        Get-TarExe | Out-Null   # fail now, before the 132 MB download, if tar.exe is missing
         New-Item -ItemType Directory -Path $tmp -Force | Out-Null
 
         $archiveFile = Join-Path $tmp $archivePin.Name
@@ -251,27 +252,43 @@ function Invoke-VoiceSetup {
         $plan = @()
         foreach ($f in $order) {
             $dest = Join-Path $kokoroDir $f.Name
-            $plan += , @{ Name = $f.Name; Size = $f.Size; Source = $staged[$f.Name]; Dest = $dest; Part = ($dest + '.milo-part') }
+            $plan += , @{ Name = $f.Name; Size = $f.Size; Source = $staged[$f.Name]; Dest = $dest; Part = ($dest + '.milo-part'); Old = ($dest + '.milo-old') }
         }
+        $backedUp = @()   # items whose previous file was moved to .milo-old
+        $placed = @()     # items whose new file is now in place
+        $swapped = $false
         try {
             foreach ($item in $plan) { Copy-Item -LiteralPath $item.Source -Destination $item.Part -Force -ErrorAction Stop }
 
-            # Step 2: rename into place.
-            $replaced = @()
+            # Step 2: swap into place, all or nothing. Each existing file is moved to .milo-old first; on ANY
+            # failure everything placed is removed and every old file is put back.
             foreach ($item in $plan) {
                 try {
+                    if (Test-Path -LiteralPath $item.Old) { Remove-Item -LiteralPath $item.Old -Recurse -Force -ErrorAction Stop }
+                    if (Test-Path -LiteralPath $item.Dest) {
+                        Move-Item -LiteralPath $item.Dest -Destination $item.Old -Force -ErrorAction Stop
+                        $backedUp += , $item
+                    }
                     Move-Item -LiteralPath $item.Part -Destination $item.Dest -Force -ErrorAction Stop
+                    $placed += , $item
                 } catch {
-                    $done = if ($replaced.Count -gt 0) { $replaced -join ', ' } else { '(none)' }
-                    throw "Could not replace $($item.Name): $($_.Exception.Message) Already replaced in this run: $done. The voice folder may hold a mix of old and new files; close Milo and run the script again."
+                    throw "Could not replace $($item.Name): $($_.Exception.Message) Nothing was changed; close Milo and run the script again."
                 }
-                $replaced += $item.Name
             }
+            $swapped = $true
         } finally {
+            if (-not $swapped) {
+                # Roll back. Best effort, each step on its own so one failure does not stop the rest.
+                foreach ($item in $placed) { Remove-Item -LiteralPath $item.Dest -Force -ErrorAction SilentlyContinue }
+                foreach ($item in $backedUp) {
+                    if (Test-Path -LiteralPath $item.Old) { Move-Item -LiteralPath $item.Old -Destination $item.Dest -Force -ErrorAction SilentlyContinue }
+                }
+            }
             foreach ($item in $plan) {
                 if (Test-Path -LiteralPath $item.Part) { Remove-Item -LiteralPath $item.Part -Force -ErrorAction SilentlyContinue }
             }
         }
+        foreach ($item in $backedUp) { Remove-Item -LiteralPath $item.Old -Recurse -Force -ErrorAction SilentlyContinue }
 
         # Step 3: confirm everything is really in place before claiming success.
         foreach ($item in $plan) {

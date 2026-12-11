@@ -156,6 +156,27 @@ try {
         Assert-True (-not (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $wh) 'evil.txt'))) "no file escaped for the $($h.Label) archive"
     }
 
+    # root-level layout (files directly at the archive root) works too
+    $rootSrc = New-TempDir 'fx-root-src'
+    foreach ($n in @('model.int8.onnx', 'voices.bin', 'tokens.txt', 'lexicon-us-en.txt', 'lexicon-gb-en.txt', 'LICENSE')) { Copy-Item -LiteralPath (Join-Path $top $n) -Destination (Join-Path $rootSrc $n) }
+    $wr = New-TempDir 'w-root'
+    New-TarBz2 -WorkDir $rootSrc -ArchiveName 'a.tar.bz2' -Members @('model.int8.onnx', 'voices.bin', 'tokens.txt', 'lexicon-us-en.txt', 'lexicon-gb-en.txt', 'LICENSE')
+    Move-Item -LiteralPath (Join-Path $rootSrc 'a.tar.bz2') -Destination (Join-Path $wr 'a.tar.bz2')
+    $stagedRoot = Expand-KokoroArchive -WorkDir $wr -ArchiveName 'a.tar.bz2' -StagingName 'stage' -Wanted $fixtureFiles
+    Assert-True ($stagedRoot.Count -eq 6) 'a root-level archive layout is accepted'
+
+    # the same file name twice (root and top folder) refuses the archive
+    $dupSrc = New-TempDir 'fx-dup-src'
+    Copy-Item -LiteralPath $top -Destination (Join-Path $dupSrc 'kokoro-fixture') -Recurse
+    Copy-Item -LiteralPath (Join-Path $top 'LICENSE') -Destination (Join-Path $dupSrc 'LICENSE')
+    $wd = New-TempDir 'w-dup'
+    New-TarBz2 -WorkDir $dupSrc -ArchiveName 'a.tar.bz2' -Members @('kokoro-fixture', 'LICENSE')
+    Move-Item -LiteralPath (Join-Path $dupSrc 'a.tar.bz2') -Destination (Join-Path $wd 'a.tar.bz2')
+    $threw = $false; $msg = ''
+    try { Expand-KokoroArchive -WorkDir $wd -ArchiveName 'a.tar.bz2' -StagingName 'stage' -Wanted $fixtureFiles | Out-Null } catch { $threw = $true; $msg = $_.Exception.Message }
+    Assert-True ($threw -and $msg -match 'more than one LICENSE') 'a duplicate wanted file name refuses the archive'
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $wd 'stage'))) 'nothing is extracted for a duplicate-name archive'
+
     Write-Host 'Invoke-VoiceSetup (local fixtures, injected pins and downloader)'
     $pins = @{
         Archive = @{ Name = 'kokoro-fixture.tar.bz2'; Url = 'https://example.invalid/kokoro-fixture.tar.bz2'; Size = (Get-Item $okArchive).Length; Sha256 = (Get-Sha $okArchive) }
@@ -210,6 +231,28 @@ try {
     $rc = Invoke-VoiceSetup -VoiceDir $voice3 -Pins $badHashPins -Downloader $okDownloader 6>$null
     Assert-True ($rc -eq 1) 'wrong archive hash fails with 1'
     Assert-True ((Get-DirNames (Join-Path $voice3 'kokoro')) -join ',' -eq 'keep.txt') 'wrong archive hash installs nothing'
+
+    # verification happens before extraction: a wrong-hash archive never reaches tar
+    $script:tarCalls = 0
+    $origInvokeTar = ${function:Invoke-Tar}
+    function Invoke-Tar { $script:tarCalls++; & $origInvokeTar @args }
+    $voice3b = New-TempDir 'voice-hash-notar'
+    $rc = Invoke-VoiceSetup -VoiceDir $voice3b -Pins $badHashPins -Downloader $okDownloader 6>$null
+    Assert-True ($rc -eq 1 -and $script:tarCalls -eq 0) 'a wrong-hash archive is never opened by tar'
+    $rc = Invoke-VoiceSetup -VoiceDir $voice3b -Pins $badSizePins -Downloader $okDownloader 6>$null
+    Assert-True ($rc -eq 1 -and $script:tarCalls -eq 0) 'a wrong-size archive is never opened by tar'
+    Set-Item -Path function:Invoke-Tar -Value $origInvokeTar
+
+    # a missing tar.exe fails BEFORE any download
+    $origGetTar = ${function:Get-TarExe}
+    function Get-TarExe { throw 'tar.exe was not found. (test)' }
+    $script:downloads = 0
+    $countDl = { param($Url, $OutFile) $script:downloads++ }
+    $voice3c = New-TempDir 'voice-notar'
+    $rc = Invoke-VoiceSetup -VoiceDir $voice3c -Pins $pins -Downloader $countDl 6>$null
+    Set-Item -Path function:Get-TarExe -Value $origGetTar
+    Assert-True ($rc -eq 1 -and $script:downloads -eq 0) 'a missing tar.exe fails before downloading anything'
+    Assert-True ((Get-DirNames $voice3c).Count -eq 0) 'a missing tar.exe installs nothing'
 
     # hostile archive with a matching pinned hash: still refused, nothing installed
     $esrc = New-TempDir 'fx-evil-src'
@@ -268,8 +311,24 @@ try {
     Assert-True ($r.Rc -eq 1) 'a locked destination file returns 1'
     Assert-True ($r.Text -notmatch 'Voice is set up\.') 'a locked destination never prints the success line'
     Assert-True ($r.Text -match 'tokens\.txt') 'a locked destination failure names the file'
-    Assert-True ([IO.File]::ReadAllText((Join-Path $vLock 'kokoro\model.int8.onnx')) -eq 'OLD model.int8.onnx') 'the model is replaced last, so it is still the old one'
-    Assert-True (@(Get-ChildItem -LiteralPath (Join-Path $vLock 'kokoro') -Filter '*.milo-part').Count -eq 0) 'no .milo-part files left after a rename failure'
+    $allOld = $true
+    foreach ($n in @('model.int8.onnx', 'voices.bin', 'tokens.txt', 'lexicon-us-en.txt', 'lexicon-gb-en.txt', 'LICENSE')) {
+        if ([IO.File]::ReadAllText((Join-Path $vLock "kokoro\$n")) -ne "OLD $n") { $allOld = $false }
+    }
+    Assert-True $allOld 'a failed swap restores ALL six old files'
+    Assert-True ((Get-DirNames (Join-Path $vLock 'kokoro')).Count -eq 6) 'a failed swap leaves exactly the six old files (no .milo-part or .milo-old)'
+
+    # (a2) a failure part-way through a mostly fresh install leaves no partial set
+    $vFresh = New-TempDir 'voice-freshfail'
+    Write-Fixture (Join-Path $vFresh 'kokoro\tokens.txt') 'OLD tokens.txt'
+    $held = [IO.File]::Open((Join-Path $vFresh 'kokoro\tokens.txt'), 'Open', 'Read', 'None')
+    try {
+        $r = Invoke-Capture ($splatBase + @{ VoiceDir = $vFresh })
+    } finally { $held.Dispose() }
+    Assert-True ($r.Rc -eq 1) 'a failed mostly-fresh install returns 1'
+    Assert-True ($r.Text -notmatch 'Voice is set up\.') 'a failed mostly-fresh install never prints the success line'
+    Assert-True ((Get-DirNames (Join-Path $vFresh 'kokoro')) -join ',' -eq 'tokens.txt') 'a failed install removes every new file it placed'
+    Assert-True ([IO.File]::ReadAllText((Join-Path $vFresh 'kokoro\tokens.txt')) -eq 'OLD tokens.txt') 'the file that was already there is untouched'
 
     # (b) failure while staging leaves the voice folder byte-identical
     $vStage = New-OldVoiceDir 'voice-stagefail'

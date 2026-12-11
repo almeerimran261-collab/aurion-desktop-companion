@@ -231,17 +231,20 @@ fn load_natural_voice_in_background(speaker: Speaker, dir: std::path::PathBuf) {
     let started = std::thread::Builder::new()
         .name("milo-natural-voice".into())
         .spawn(move || {
-            let files = kokoro_files(&dir).map(|_| ());
-            let (engine, status) = natural_voice::pick_engine(files, || {
-                KokoroTts::new(&dir, loader.voice().speaker_id())
+            // A panic in here still ends with a status that is not "Loading".
+            natural_voice::load_natural(&loader, || {
+                let files = kokoro_files(&dir).map(|_| ());
+                let (engine, status) = natural_voice::pick_engine(files, || {
+                    KokoroTts::new(&dir, loader.voice().speaker_id())
+                });
+                if let Some(problem) = engine.is_none().then_some(&status.detail) {
+                    eprintln!("milo: {problem}");
+                }
+                (
+                    engine.map(|engine| Arc::new(engine) as Arc<dyn NaturalEngine>),
+                    status,
+                )
             });
-            if let Some(problem) = engine.is_none().then_some(&status.detail) {
-                eprintln!("milo: {problem}");
-            }
-            loader.install(
-                engine.map(|engine| Arc::new(engine) as Arc<dyn NaturalEngine>),
-                status,
-            );
         });
     if let Err(err) = started {
         speaker.install(

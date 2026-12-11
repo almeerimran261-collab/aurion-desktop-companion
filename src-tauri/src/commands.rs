@@ -7,10 +7,9 @@ use contracts::{ActionResult, SettingsSnapshot, UserSettings, VoiceStatus};
 use llm::SecretStore;
 use milo_core::Assistant;
 use tauri::{AppHandle, Emitter, Manager, State};
-use voice::TtsEngine;
 
 use crate::autostart;
-use crate::natural_voice::{self, Speaker};
+use crate::natural_voice::Speaker;
 use crate::shortcut;
 use crate::voice_runtime::VoiceRuntime;
 
@@ -223,14 +222,9 @@ pub fn get_voice_status(speaker: State<'_, Speaker>) -> VoiceStatus {
 #[tauri::command]
 pub async fn preview_voice(speaker: State<'_, Speaker>) -> Result<(), String> {
     let speaker = speaker.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        speaker.stop();
-        speaker
-            .speak(natural_voice::PREVIEW_LINE)
-            .map_err(|err| err.to_string())
-    })
-    .await
-    .map_err(|err| err.to_string())?
+    tauri::async_runtime::spawn_blocking(move || speaker.preview().map_err(|err| err.to_string()))
+        .await
+        .map_err(|err| err.to_string())?
 }
 
 /// What the settings window looks like, without Tauri types so it can be tested.

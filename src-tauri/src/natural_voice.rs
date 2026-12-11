@@ -2,6 +2,7 @@
 //! load, otherwise the Windows voice. The natural voice loads in the background, so start-up
 //! never waits for it; until it is ready (or when it fails) the Windows voice speaks.
 
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use contracts::{NaturalVoice, VoiceEngine, VoiceStatus};
@@ -10,9 +11,37 @@ use voice::{KokoroTts, TtsEngine, VoiceError};
 /// What the Preview button says.
 pub const PREVIEW_LINE: &str = "Hi, I'm Milo. This is how I sound.";
 
-/// Shown while the natural voice is still loading.
+/// Shown while the natural voice is still loading. Starts with "Loading": the UI checks that
+/// prefix to keep asking until loading is over.
 pub const LOADING_DETAIL: &str =
     "Loading the natural voice. The Windows voice speaks until it is ready.";
+
+/// Shown while the natural voice is still loading and the Windows voice could not start.
+pub const LOADING_SILENT_DETAIL: &str =
+    "Loading the natural voice. Replies are silent until it is ready, because the Windows voice couldn't start.";
+
+/// Run `load` and install what it returns. A panic anywhere in loading or installing still
+/// ends with a status that is not "Loading", and the Windows voice keeps speaking.
+pub fn load_natural(
+    speaker: &Speaker,
+    load: impl FnOnce() -> (Option<Arc<dyn NaturalEngine>>, VoiceStatus),
+) {
+    let loaded = catch_unwind(AssertUnwindSafe(|| {
+        let (engine, status) = load();
+        speaker.install(engine, status);
+    }));
+    if loaded.is_err() {
+        eprintln!("milo: loading the natural voice failed unexpectedly");
+        speaker.install(
+            None,
+            VoiceStatus {
+                engine: VoiceEngine::System,
+                detail: "The natural voice couldn't be loaded (unexpected error). Using the Windows voice."
+                    .into(),
+            },
+        );
+    }
+}
 
 /// Decide which engine to use. `files` is the result of checking the voice folder (its error
 /// names what is missing); `load` is only called when the files are all there.
@@ -60,6 +89,9 @@ struct State {
     /// The saved voice; applied to the natural engine when it arrives.
     voice: NaturalVoice,
     status: VoiceStatus,
+    /// Bumped by every `stop`; a `speak` that sees it change before reaching an engine stays
+    /// silent, so a stop issued after `speak` was entered always wins.
+    generation: u64,
 }
 
 struct Inner {
@@ -75,6 +107,11 @@ pub struct Speaker(Arc<Inner>);
 impl Speaker {
     /// Starts with the Windows voice (if it could be opened) while the natural one loads.
     pub fn new(system: Option<Box<dyn TtsEngine>>, voice: NaturalVoice) -> Self {
+        let loading = if system.is_some() {
+            LOADING_DETAIL
+        } else {
+            LOADING_SILENT_DETAIL
+        };
         Self(Arc::new(Inner {
             system,
             state: Mutex::new(State {
@@ -82,10 +119,18 @@ impl Speaker {
                 voice,
                 status: VoiceStatus {
                     engine: VoiceEngine::System,
-                    detail: LOADING_DETAIL.into(),
+                    detail: loading.into(),
                 },
+                generation: 0,
             }),
         }))
+    }
+
+    /// The Preview button: stop whatever is being said, then say only `PREVIEW_LINE` with the
+    /// engine and voice in use. Blocks until it ends or is stopped.
+    pub fn preview(&self) -> Result<(), VoiceError> {
+        self.stop();
+        self.speak(PREVIEW_LINE)
     }
 
     /// The saved voice; the loader uses it so a change made while loading is not lost.
@@ -133,8 +178,35 @@ impl Speaker {
         self.state().status.clone()
     }
 
-    fn natural(&self) -> Option<Arc<dyn NaturalEngine>> {
-        self.state().natural.clone()
+    /// `speak`, with `between` run after the engine was chosen and before it is reached (tests
+    /// use it to land a `stop` in that gap).
+    fn speak_with_hook(&self, text: &str, between: impl FnOnce()) -> Result<(), VoiceError> {
+        let (generation, natural) = {
+            let state = self.state();
+            (state.generation, state.natural.clone())
+        };
+        between();
+        // Only one voice at a time: speech still going on the other engine (from before the
+        // natural voice took over) is stopped.
+        if natural.is_some() {
+            if let Some(system) = &self.0.system {
+                system.stop();
+            }
+        }
+        // A stop since this `speak` was entered: the engine would not remember it, so stay
+        // silent. No lock is held while speaking, so `stop` and a swap never wait for speech.
+        if self.state().generation != generation {
+            return Ok(());
+        }
+        if let Some(natural) = natural {
+            return natural.speak(text);
+        }
+        match &self.0.system {
+            Some(system) => system.speak(text),
+            None => Err(VoiceError::Speech(
+                "Spoken replies are unavailable: no voice could be opened.".into(),
+            )),
+        }
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -147,22 +219,18 @@ impl Speaker {
 
 impl TtsEngine for Speaker {
     fn speak(&self, text: &str) -> Result<(), VoiceError> {
-        // No lock is held while speaking, so `stop` and a swap never wait for speech.
-        if let Some(natural) = self.natural() {
-            return natural.speak(text);
-        }
-        match &self.0.system {
-            Some(system) => system.speak(text),
-            None => Err(VoiceError::Speech(
-                "Spoken replies are unavailable: no voice could be opened.".into(),
-            )),
-        }
+        self.speak_with_hook(text, || {})
     }
 
     /// Stops both engines, so speech that began on the Windows voice just before the natural
     /// one took over is stopped too.
     fn stop(&self) {
-        if let Some(natural) = self.natural() {
+        let natural = {
+            let mut state = self.state();
+            state.generation = state.generation.wrapping_add(1);
+            state.natural.clone()
+        };
+        if let Some(natural) = natural {
             natural.stop();
         }
         if let Some(system) = &self.0.system {
@@ -179,7 +247,10 @@ mod tests {
     use contracts::{NaturalVoice, VoiceEngine, VoiceStatus};
     use voice::{TtsEngine, VoiceError};
 
-    use super::{pick_engine, NaturalEngine, Speaker, LOADING_DETAIL};
+    use super::{
+        load_natural, pick_engine, NaturalEngine, Speaker, LOADING_DETAIL, LOADING_SILENT_DETAIL,
+        PREVIEW_LINE,
+    };
 
     #[derive(Default)]
     struct Fake {
@@ -394,5 +465,93 @@ mod tests {
             .status()
             .detail
             .contains("Windows voice is unavailable"));
+    }
+
+    #[test]
+    fn a_stop_after_speak_was_entered_wins_even_before_the_engine_is_reached() {
+        let system = Arc::new(Fake::default());
+        let natural = Arc::new(Fake::default());
+        let speaker = Speaker::new(Some(Box::new(Shared(system.clone()))), NaturalVoice::Heart);
+
+        speaker.speak_with_hook("early", || speaker.stop()).unwrap();
+        speaker.install(Some(natural.clone()), natural_ok());
+        speaker.speak_with_hook("late", || speaker.stop()).unwrap();
+
+        assert!(spoken(&system).is_empty());
+        assert!(spoken(&natural).is_empty());
+        // A stop before speak was entered is not remembered.
+        speaker.speak("next").unwrap();
+        assert_eq!(spoken(&natural), ["next"]);
+    }
+
+    #[test]
+    fn speaking_stops_the_other_engine_so_two_voices_never_overlap() {
+        let system = Arc::new(Fake::default());
+        let natural = Arc::new(Fake::default());
+        let speaker = Speaker::new(Some(Box::new(Shared(system.clone()))), NaturalVoice::Heart);
+        speaker.install(Some(natural.clone()), natural_ok());
+
+        speaker.speak("hello").unwrap();
+
+        assert_eq!(system.stops.load(Ordering::SeqCst), 1);
+        assert_eq!(natural.stops.load(Ordering::SeqCst), 0);
+        assert_eq!(spoken(&natural), ["hello"]);
+    }
+
+    #[test]
+    fn the_loading_status_is_truthful_about_the_windows_voice() {
+        let with_windows = Speaker::new(Some(Box::new(Fake::default())), NaturalVoice::Heart);
+        let without = Speaker::new(None, NaturalVoice::Heart);
+
+        assert_eq!(with_windows.status().detail, LOADING_DETAIL);
+        assert_eq!(without.status().detail, LOADING_SILENT_DETAIL);
+        assert!(LOADING_DETAIL.starts_with("Loading"));
+        assert!(LOADING_SILENT_DETAIL.starts_with("Loading"));
+        assert!(!LOADING_SILENT_DETAIL.contains("Windows voice speaks"));
+        assert!(LOADING_SILENT_DETAIL.contains("silent"));
+    }
+
+    #[test]
+    fn a_panic_while_loading_falls_back_to_the_windows_voice_and_says_so() {
+        let system = Arc::new(Fake::default());
+        let speaker = Speaker::new(Some(Box::new(Shared(system.clone()))), NaturalVoice::Heart);
+
+        load_natural(&speaker, || panic!("boom inside the loader"));
+
+        let status = speaker.status();
+        assert_eq!(status.engine, VoiceEngine::System);
+        assert!(!status.detail.starts_with("Loading"), "{}", status.detail);
+        assert!(
+            status.detail.contains("unexpected error"),
+            "{}",
+            status.detail
+        );
+        speaker.speak("still talks").unwrap();
+        assert_eq!(spoken(&system), ["still talks"]);
+    }
+
+    #[test]
+    fn the_loader_installs_what_it_loaded() {
+        let natural = Arc::new(Fake::default());
+        let speaker = Speaker::new(None, NaturalVoice::Adam);
+        let engine: Arc<dyn NaturalEngine> = natural.clone();
+
+        load_natural(&speaker, move || (Some(engine), natural_ok()));
+
+        assert_eq!(speaker.status(), natural_ok());
+        assert_eq!(*natural.voices.lock().unwrap(), [11]);
+    }
+
+    #[test]
+    fn preview_stops_current_speech_then_says_only_the_fixed_line() {
+        let natural = Arc::new(Fake::default());
+        let speaker = Speaker::new(None, NaturalVoice::Heart);
+        speaker.install(Some(natural.clone()), natural_ok());
+
+        speaker.preview().unwrap();
+
+        assert_eq!(natural.stops.load(Ordering::SeqCst), 1);
+        assert_eq!(spoken(&natural), [PREVIEW_LINE]);
+        assert_eq!(PREVIEW_LINE, "Hi, I'm Milo. This is how I sound.");
     }
 }

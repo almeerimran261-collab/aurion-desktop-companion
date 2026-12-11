@@ -232,7 +232,6 @@ describe("Island", () => {
     async (name) => {
       await ready();
       emit({ type: "StateChanged", state: { type: name } });
-      if (name === "Confirming") emit({ type: "ConfirmRequested", confirmation });
 
       fireEvent.keyDown(document, { key: "Escape" });
 
@@ -317,5 +316,16 @@ describe("Island", () => {
     emit({ type: "StateChanged", state: { type: "Processing" } });
     act(() => api.focus?.());
     expect(mode()).toBe("working");
+  });
+  it("a_summon_clears_the_startup_warning_so_the_user_can_type", async () => {
+    api.getSettings.mockResolvedValue({ settings: {}, warning: "Shortcut is taken." });
+    await ready();
+    await screen.findByRole("alert");
+    await waitFor(() => expect(api.focus).not.toBeNull());
+
+    act(() => api.focus?.());
+
+    expect(mode()).toBe("typing");
+    expect(screen.getByLabelText("Command")).toHaveFocus();
   });
 });

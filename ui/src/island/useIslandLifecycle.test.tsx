@@ -17,6 +17,7 @@ vi.mock("../tauriApi", () => ({
   }),
 }));
 
+import type { AssistantState } from "../generated/AssistantState";
 import type { IslandMode } from "./mode";
 import { useIslandLifecycle } from "./useIslandLifecycle";
 
@@ -34,12 +35,19 @@ const cancel = vi.fn();
 const forgetAnswer = vi.fn();
 const onHide = vi.fn();
 
-function setup(initial: IslandMode) {
+function setup(initial: IslandMode, initialState: AssistantState["type"] = "Idle") {
   const rootRef = { current: document.createElement("main") };
   return renderHook(
-    ({ mode }: { mode: IslandMode }) =>
-      useIslandLifecycle({ mode, cancel, forgetAnswer, rootRef, onHide }),
-    { initialProps: { mode: initial } },
+    ({ mode, state }: { mode: IslandMode; state?: AssistantState["type"] }) =>
+      useIslandLifecycle({
+        mode,
+        state: { type: state ?? initialState } as AssistantState,
+        cancel,
+        forgetAnswer,
+        rootRef,
+        onHide,
+      }),
+    { initialProps: { mode: initial } as { mode: IslandMode; state?: AssistantState["type"] } },
   );
 }
 
@@ -138,15 +146,29 @@ describe("useIslandLifecycle", () => {
   );
 
   it("escape_cancels_while_working_and_hides_when_idle", () => {
-    const { rerender } = setup("working");
+    const { rerender } = setup("working", "Processing");
     fireEvent.keyDown(document, { key: "Escape" });
     expect(cancel).toHaveBeenCalledTimes(1);
     expect(api.hideWindow).not.toHaveBeenCalled();
 
-    rerender({ mode: "typing" });
+    rerender({ mode: "typing", state: "Idle" });
     fireEvent.keyDown(document, { key: "Escape" });
     expect(api.hideWindow).toHaveBeenCalledTimes(1);
     expect(onHide).toHaveBeenCalledTimes(1);
+  });
+
+  it("escape_cancels_when_confirming_before_the_question_arrives", () => {
+    setup("typing", "Confirming");
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(api.hideWindow).not.toHaveBeenCalled();
+  });
+
+  it("blur_does_not_hide_while_confirming_before_the_question_arrives", () => {
+    setup("typing", "Confirming");
+    focus();
+    blur();
+    expect(api.hideWindow).not.toHaveBeenCalled();
   });
 
   it("height_changes_are_reported_once_each", () => {

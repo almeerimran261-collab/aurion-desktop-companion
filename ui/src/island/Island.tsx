@@ -49,7 +49,7 @@ export function Island() {
     clearResult();
   }, [clearResult]);
 
-  useIslandLifecycle({ mode, cancel, forgetAnswer, rootRef, onHide });
+  useIslandLifecycle({ mode, state, cancel, forgetAnswer, rootRef, onHide });
 
   // Summoned again: drop the old result, but never an open question or a running state.
   const modeNow = useRef(mode);
@@ -58,7 +58,10 @@ export function Island() {
     if (focusSignal === 0) return;
     const current = modeNow.current;
     if (current === "typing" || current === "done" || current === "failed" || current === "answer")
+    {
+      setWarning(null);
       clearResult();
+    }
   }, [focusSignal, clearResult]);
 
   const submitCommand = useCallback(

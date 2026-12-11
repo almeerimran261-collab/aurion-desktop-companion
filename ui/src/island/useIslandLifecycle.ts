@@ -1,4 +1,5 @@
 import { useEffect, useRef, type RefObject } from "react";
+import type { AssistantState } from "../generated/AssistantState";
 import * as api from "../tauriApi";
 import { isIdle, type IslandMode } from "./mode";
 
@@ -7,6 +8,8 @@ const DONE_VISIBLE_MS = 4000;
 
 interface Input {
   mode: IslandMode;
+  /** The assistant state: a running state counts even before its question is shown. */
+  state: AssistantState;
   cancel: () => Promise<void>;
   forgetAnswer: () => void;
   rootRef: RefObject<HTMLElement | null>;
@@ -15,8 +18,9 @@ interface Input {
 }
 
 /** The island's timers, focus rules, Escape key, size reporting and chat-cleared event. */
-export function useIslandLifecycle({ mode, cancel, forgetAnswer, rootRef, onHide }: Input): void {
+export function useIslandLifecycle({ mode, state, cancel, forgetAnswer, rootRef, onHide }: Input): void {
   const modeRef = useRef(mode);
+  const stateRef = useRef(state);
   const cancelRef = useRef(cancel);
   const forgetRef = useRef(forgetAnswer);
   const onHideRef = useRef(onHide);
@@ -24,6 +28,7 @@ export function useIslandLifecycle({ mode, cancel, forgetAnswer, rootRef, onHide
   const hadFocus = useRef(false);
   useEffect(() => {
     modeRef.current = mode;
+    stateRef.current = state;
     cancelRef.current = cancel;
     forgetRef.current = forgetAnswer;
     onHideRef.current = onHide;
@@ -49,7 +54,7 @@ export function useIslandLifecycle({ mode, cancel, forgetAnswer, rootRef, onHide
       hadFocus.current = true;
     };
     const onBlur = () => {
-      if (hadFocus.current && isIdle(modeRef.current)) hide();
+      if (hadFocus.current && isIdle(modeRef.current) && !isRunning(stateRef.current)) hide();
     };
     window.addEventListener("focus", onFocus);
     window.addEventListener("blur", onBlur);
@@ -63,13 +68,7 @@ export function useIslandLifecycle({ mode, cancel, forgetAnswer, rootRef, onHide
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       if (event.key !== "Escape") return;
-      const current = modeRef.current;
-      if (
-        current === "listening" ||
-        current === "working" ||
-        current === "speaking" ||
-        current === "question"
-      )
+      if (isRunning(stateRef.current) || modeRef.current === "question")
         void cancelRef.current();
       else hide();
     }
@@ -110,4 +109,14 @@ export function useIslandLifecycle({ mode, cancel, forgetAnswer, rootRef, onHide
       unlisten?.();
     };
   }, []);
+}
+
+/** The assistant is recording, recognising, running, speaking or waiting for an answer. */
+function isRunning(state: AssistantState): boolean {
+  return (
+    state.type === "Listening" ||
+    state.type === "Processing" ||
+    state.type === "Speaking" ||
+    state.type === "Confirming"
+  );
 }

@@ -291,6 +291,7 @@ fn add_warning(snapshot: &mut SettingsSnapshot, message: String) {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
 
@@ -302,65 +303,107 @@ mod tests {
     const ISLAND_CAPABILITY: &str = include_str!("../capabilities/default.json");
     /// The settings window's capability.
     const SETTINGS_CAPABILITY: &str = include_str!("../capabilities/settings.json");
+    /// This file, to read the commands registered in `generate_handler!`.
+    const LIB_SOURCE: &str = include_str!("lib.rs");
+    /// The build script, to read the commands listed in the app manifest.
+    const BUILD_SOURCE: &str = include_str!("../build.rs");
 
-    fn grants(capability: &str, permission: &str) -> bool {
-        capability.contains(&format!("\"{permission}\""))
+    fn json(capability: &str) -> serde_json::Value {
+        serde_json::from_str(capability).expect("a capability file is valid JSON")
+    }
+
+    fn strings(value: &serde_json::Value, key: &str) -> BTreeSet<String> {
+        value[key]
+            .as_array()
+            .unwrap_or_else(|| panic!("`{key}` is a list"))
+            .iter()
+            .map(|item| item.as_str().expect("a string").to_owned())
+            .collect()
+    }
+
+    fn set(names: &[&str]) -> BTreeSet<String> {
+        names.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    /// The text between the first `open` and the next `]` after it.
+    fn list_after<'a>(source: &'a str, open: &str) -> &'a str {
+        let start = source.find(open).expect("the list is in the source") + open.len();
+        let end = source[start..].find(']').expect("the list is closed") + start;
+        &source[start..end]
+    }
+
+    /// Every `commands::name` in the `generate_handler!` list.
+    fn registered_commands(lib_source: &str) -> BTreeSet<String> {
+        list_after(lib_source, "generate_handler![")
+            .split("commands::")
+            .skip(1)
+            .map(|rest| {
+                rest.chars()
+                    .take_while(|c| c.is_alphanumeric() || *c == '_')
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// Every string literal in the app manifest's command list.
+    fn manifest_commands(build_source: &str) -> BTreeSet<String> {
+        list_after(build_source, ".commands(&[")
+            .split('"')
+            .skip(1)
+            .step_by(2)
+            .map(str::to_owned)
+            .collect()
     }
 
     #[test]
-    fn the_island_cannot_change_settings_or_the_api_key() {
-        for denied in [
-            "allow-save-settings",
-            "allow-set-api-key",
-            "allow-delete-api-key",
-            "allow-has-api-key",
-        ] {
-            assert!(!grants(ISLAND_CAPABILITY, denied), "island has {denied}");
-        }
-        for allowed in [
-            "core:default",
-            "allow-submit-command",
-            "allow-cancel",
-            "allow-answer-confirmation",
-            "allow-clear-chat",
-            "allow-get-settings",
-            "allow-hide-window",
-            "allow-resize-island",
-            "allow-open-settings",
-        ] {
-            assert!(grants(ISLAND_CAPABILITY, allowed), "island lacks {allowed}");
-        }
-        assert!(grants(ISLAND_CAPABILITY, "main"));
+    fn manifest_lists_every_registered_command() {
+        let registered = registered_commands(LIB_SOURCE);
+        assert!(!registered.is_empty(), "found no registered commands");
+        // A command missing from the manifest list needs no permission, so every window could
+        // call it. A name only in the manifest is dead. Both sides must match exactly.
+        assert_eq!(
+            registered,
+            manifest_commands(BUILD_SOURCE),
+            "generate_handler! in lib.rs and the command list in build.rs differ"
+        );
     }
 
     #[test]
-    fn the_settings_window_shows_no_questions() {
-        for denied in [
-            "allow-submit-command",
-            "allow-answer-confirmation",
-            "allow-cancel",
-        ] {
-            assert!(
-                !grants(SETTINGS_CAPABILITY, denied),
-                "settings has {denied}"
-            );
-        }
-        for allowed in [
-            "core:default",
-            "allow-get-settings",
-            "allow-save-settings",
-            "allow-has-api-key",
-            "allow-set-api-key",
-            "allow-delete-api-key",
-            "allow-clear-chat",
-        ] {
-            assert!(
-                grants(SETTINGS_CAPABILITY, allowed),
-                "settings lacks {allowed}"
-            );
-        }
-        assert!(grants(SETTINGS_CAPABILITY, "settings"));
-        assert!(!grants(SETTINGS_CAPABILITY, "main"));
+    fn the_island_gets_exactly_its_permissions() {
+        let island = json(ISLAND_CAPABILITY);
+        assert_eq!(strings(&island, "windows"), set(&["main"]));
+        assert_eq!(
+            strings(&island, "permissions"),
+            set(&[
+                "core:default",
+                "allow-submit-command",
+                "allow-cancel",
+                "allow-answer-confirmation",
+                "allow-clear-chat",
+                "allow-get-settings",
+                "allow-hide-window",
+                "allow-resize-island",
+                "allow-open-settings",
+            ])
+        );
+    }
+
+    #[test]
+    fn the_settings_window_gets_exactly_its_permissions() {
+        let settings = json(SETTINGS_CAPABILITY);
+        assert_eq!(strings(&settings, "windows"), set(&["settings"]));
+        assert_eq!(
+            strings(&settings, "permissions"),
+            set(&[
+                "core:default",
+                "allow-get-settings",
+                "allow-save-settings",
+                "allow-has-api-key",
+                "allow-set-api-key",
+                "allow-delete-api-key",
+                "allow-clear-chat",
+            ])
+        );
     }
 
     #[test]

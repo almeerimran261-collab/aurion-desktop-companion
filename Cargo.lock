@@ -2253,6 +2253,7 @@ dependencies = [
  "llm",
  "milo-core",
  "safety",
+ "serde_json",
  "settings",
  "tauri",
  "tauri-build",

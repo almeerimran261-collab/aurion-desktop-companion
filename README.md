@@ -33,7 +33,7 @@ Milo's window is a small borderless island with a frosted-glass look. Nothing is
 - **Settings** is a separate normal window. Open it with the gear (⚙) on the island or with **Settings** in the tray menu. Only one Settings window exists; asking again brings it to the front. Closing it does not quit Milo, and it never shows questions or the microphone indicator.
 - **Reduced motion:** the island's grow and shrink animation is switched off when Windows asks for reduced motion.
 
-The screenshots of the old window were removed; screenshots of the island are to be retaken.
+Screenshots of the island are to be retaken.
 
 ## What runs at once, and what asks
 

@@ -396,6 +396,8 @@ mod tests {
             strings(&settings, "permissions"),
             set(&[
                 "core:default",
+                // The Back buttons close the window; core:default does not allow that.
+                "core:window:allow-close",
                 "allow-get-settings",
                 "allow-save-settings",
                 "allow-has-api-key",

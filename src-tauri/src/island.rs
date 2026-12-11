@@ -47,6 +47,41 @@ pub fn monitor_index_for_pointer(pointer: (i32, i32), monitors: &[Rect]) -> usiz
         .map_or(0, |(index, _)| index)
 }
 
+/// The work area of the monitor holding the pointer. The monitor is chosen by its FULL
+/// rectangle (`monitors`), so a pointer on the taskbar counts for the screen the taskbar is
+/// on; `work_areas[i]` belongs to `monitors[i]`. `None` when there are no monitors.
+pub fn work_area_for_pointer(
+    pointer: (i32, i32),
+    monitors: &[Rect],
+    work_areas: &[Rect],
+) -> Option<Rect> {
+    if monitors.is_empty() {
+        return None;
+    }
+    work_areas
+        .get(monitor_index_for_pointer(pointer, monitors))
+        .copied()
+}
+
+/// What a size report does to the window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ResizeStep {
+    /// Minimized: leave it; showing it again re-fits the size.
+    Skip,
+    /// Hidden: keep the new size so the next show does not bring back an old, larger one.
+    SizeOnly,
+    /// Visible: take the size and re-place it on its screen.
+    SizeAndPlace,
+}
+
+fn resize_step(visible: bool, minimized: bool) -> ResizeStep {
+    match (visible, minimized) {
+        (_, true) => ResizeStep::Skip,
+        (true, false) => ResizeStep::SizeAndPlace,
+        (false, false) => ResizeStep::SizeOnly,
+    }
+}
+
 /// Top-left for a window centred horizontally in `work_area`, `gap` below its top.
 pub fn island_position(work_area: Rect, window_width: u32, gap: u32) -> (i32, i32) {
     let spare = i64::from(work_area.width) - i64::from(window_width);
@@ -83,13 +118,23 @@ fn work_rect(monitor: &Monitor) -> Rect {
     }
 }
 
-/// The monitor holding the pointer (or the nearest one); the primary monitor when the
-/// pointer cannot be read.
+fn monitor_rect(monitor: &Monitor) -> Rect {
+    Rect {
+        x: monitor.position().x,
+        y: monitor.position().y,
+        width: monitor.size().width,
+        height: monitor.size().height,
+    }
+}
+
+/// The monitor holding the pointer (or the nearest one), matched by the full monitor
+/// rectangle so the taskbar belongs to its own screen; the primary monitor when the pointer
+/// cannot be read.
 fn monitor_for_pointer(app: &AppHandle) -> Option<Monitor> {
     let monitors = app.available_monitors().ok().filter(|m| !m.is_empty());
     if let (Some(monitors), Ok(pointer)) = (&monitors, app.cursor_position()) {
-        let areas: Vec<Rect> = monitors.iter().map(work_rect).collect();
-        let index = monitor_index_for_pointer((pointer.x as i32, pointer.y as i32), &areas);
+        let rects: Vec<Rect> = monitors.iter().map(monitor_rect).collect();
+        let index = monitor_index_for_pointer((pointer.x as i32, pointer.y as i32), &rects);
         return monitors.get(index).cloned();
     }
     app.primary_monitor()
@@ -114,12 +159,36 @@ fn place_on(window: &WebviewWindow, monitor: &Monitor) {
     let _ = window.set_position(PhysicalPosition::new(x, y));
 }
 
-/// The single way to bring Milo up: place, unminimize, show, best-effort focus.
+/// Give the window the island width and `height` (logical, clamped for `monitor`).
+fn size_for(window: &WebviewWindow, monitor: &Monitor, height: f64) {
+    let clamped = clamp_height(
+        height,
+        monitor.work_area().size.height,
+        monitor.scale_factor(),
+    );
+    let _ = window.set_size(tauri::LogicalSize::new(WIDTH, clamped));
+}
+
+/// The window's current inner height in logical pixels, if it can be read.
+fn current_height(window: &WebviewWindow) -> Option<f64> {
+    let size = window.inner_size().ok()?;
+    let scale = window.scale_factor().ok()?;
+    Some(f64::from(size.height) / scale)
+}
+
+/// The single way to bring Milo up: place, unminimize, show, best-effort focus. The window
+/// keeps its current height (re-clamped for the screen it lands on), which is the last size
+/// the UI reported, even one reported while it was hidden.
 pub fn show(app: &AppHandle) {
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
-    place(app);
+    if let Some(monitor) = monitor_for_pointer(app) {
+        if let Some(height) = current_height(&window) {
+            size_for(&window, &monitor, height);
+        }
+        place_on(&window, &monitor);
+    }
     let _ = window.unminimize();
     let _ = window.show();
     // Best effort: Windows may refuse to hand over the foreground. Without focus, Esc
@@ -127,15 +196,19 @@ pub fn show(app: &AppHandle) {
     let _ = window.set_focus();
 }
 
-/// Set the island's height (logical pixels, clamped) and re-place it on the screen it is
-/// already on: the pointer decides the screen only when the island is summoned. Does
-/// nothing while the window is hidden or minimized.
+/// Set the island's height (logical pixels, clamped). A visible island is re-placed on the
+/// screen it is already on (the pointer decides the screen only when it is summoned); a
+/// hidden one only takes the size, so a shrink reported after a hide is not lost. A
+/// minimized one is left alone.
 pub fn resize(app: &AppHandle, height: f64) {
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
-    let seen = window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(false);
-    if !seen {
+    let step = resize_step(
+        window.is_visible().unwrap_or(false),
+        window.is_minimized().unwrap_or(false),
+    );
+    if step == ResizeStep::Skip {
         return;
     }
     let Some(monitor) = window
@@ -146,13 +219,10 @@ pub fn resize(app: &AppHandle, height: f64) {
     else {
         return;
     };
-    let clamped = clamp_height(
-        height,
-        monitor.work_area().size.height,
-        monitor.scale_factor(),
-    );
-    let _ = window.set_size(tauri::LogicalSize::new(WIDTH, clamped));
-    place_on(&window, &monitor);
+    size_for(&window, &monitor, height);
+    if step == ResizeStep::SizeAndPlace {
+        place_on(&window, &monitor);
+    }
 }
 
 #[cfg(test)]
@@ -226,6 +296,45 @@ mod tests {
     fn position_on_a_plain_monitor_matches_island_position() {
         let area = r(0, 0, 1920, 1040);
         assert_eq!(position_on(area, 1.0), island_position(area, 400, 12));
+    }
+
+    #[test]
+    fn pointer_on_the_taskbar_picks_the_monitor_it_is_on() {
+        // Two screens stacked; the taskbar sits at the bottom of the taller upper one, so
+        // the pointer on it is outside every work area and nearer the lower screen's centre.
+        let monitors = [r(0, 0, 1920, 1440), r(0, 1440, 1920, 1080)];
+        let work_areas = [r(0, 0, 1920, 1400), r(0, 1440, 1920, 1080)];
+        assert_eq!(
+            work_area_for_pointer((960, 1430), &monitors, &work_areas),
+            Some(work_areas[0])
+        );
+    }
+
+    #[test]
+    fn work_area_for_pointer_uses_the_monitor_holding_the_pointer() {
+        let monitors = [r(0, 0, 1920, 1080), r(-1920, 0, 1920, 1080)];
+        let work_areas = [r(0, 0, 1920, 1040), r(-1920, 0, 1920, 1040)];
+        assert_eq!(
+            work_area_for_pointer((-5, 10), &monitors, &work_areas),
+            Some(work_areas[1])
+        );
+        assert_eq!(work_area_for_pointer((0, 0), &[], &[]), None);
+    }
+
+    #[test]
+    fn a_visible_island_is_resized_and_re_placed() {
+        assert_eq!(resize_step(true, false), ResizeStep::SizeAndPlace);
+    }
+
+    #[test]
+    fn a_hidden_island_is_still_resized_so_the_size_is_not_lost() {
+        assert_eq!(resize_step(false, false), ResizeStep::SizeOnly);
+    }
+
+    #[test]
+    fn a_minimized_island_is_left_alone() {
+        assert_eq!(resize_step(true, true), ResizeStep::Skip);
+        assert_eq!(resize_step(false, true), ResizeStep::Skip);
     }
 
     #[test]

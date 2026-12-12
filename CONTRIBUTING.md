@@ -32,6 +32,15 @@ Use [Conventional Commits](https://www.conventionalcommits.org/): `feat(router):
 
 Write the failing test first. Run `cargo test --workspace` and `pnpm.cmd -C ui test` before pushing. If you change a type in `crates/contracts`, run `cargo test -p contracts` and commit the regenerated files in `ui/src/generated/`.
 
+## Building: the sherpa-onnx download
+
+The natural voice uses the `sherpa-onnx` crate, which links a prebuilt static library. On the first build its build script downloads that library from the sherpa-onnx GitHub releases (about 125 MB to download, about 1 GB unpacked, kept under `target/sherpa-onnx-prebuilt/`). A `cargo clean` deletes it and the next build downloads it again. To build offline or to avoid the download, point the build at a local copy:
+
+- `SHERPA_ONNX_LIB_DIR`: a folder that already holds the unpacked libraries (the `lib` folder, with `sherpa-onnx-c-api.lib`, `onnxruntime.lib` and the rest).
+- `SHERPA_ONNX_ARCHIVE_DIR`: a folder that holds the downloaded archive (for this version `sherpa-onnx-v2.0.4-win-x64-static-MT-Release-lib.tar.bz2`), which the build unpacks instead of downloading it.
+
+Linking these libraries takes a lot of memory, so CI builds with `-j 2`; do the same (`cargo test --workspace -j 2`) if a local build runs out of memory.
+
 ## Code review checklist
 
 Bugs, security risks (especially in `safety`), missing tests, error messages a user can act on, and whether the change keeps modules independent.

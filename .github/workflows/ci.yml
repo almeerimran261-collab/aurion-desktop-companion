@@ -15,8 +15,10 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
+      # Two build jobs: the statically linked sherpa-onnx/onnxruntime libraries are large, and
+      # several test binaries linking them at once can exhaust the runner's memory.
+      - run: cargo clippy --workspace --all-targets -j 2 -- -D warnings
+      - run: cargo test --workspace -j 2
       - name: Generated TypeScript types are up to date
         shell: pwsh
         run: |

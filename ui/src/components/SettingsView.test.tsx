@@ -12,6 +12,8 @@ vi.mock("../tauriApi", () => ({
   getSettings: api.getSettings,
   saveSettings: api.saveSettings,
   hasApiKey: vi.fn(async () => false),
+  getVoiceStatus: vi.fn(async () => ({ engine: "natural", detail: "" })),
+  previewVoice: vi.fn(),
   setApiKey: vi.fn(),
   deleteApiKey: vi.fn(),
 }));
@@ -19,7 +21,7 @@ vi.mock("../tauriApi", () => ({
 import { SettingsView } from "./SettingsView";
 
 const base: SettingsSnapshot = {
-  settings: { shortcut: "Ctrl+Alt+A", apps: [], sites: [], push_to_talk: "Ctrl+Alt+V", speak_replies: true, start_with_windows: false, cloud_enabled: false },
+  settings: { shortcut: "Ctrl+Alt+A", apps: [], sites: [], push_to_talk: "Ctrl+Alt+V", speak_replies: true, start_with_windows: false, cloud_enabled: false, voice: "heart" },
   warning: null,
 };
 
@@ -43,6 +45,7 @@ describe("SettingsView", () => {
         speak_replies: true,
         start_with_windows: false,
         cloud_enabled: false,
+        voice: "heart",
       },
       warning: null,
     });
@@ -74,6 +77,7 @@ describe("SettingsView", () => {
         speak_replies: true,
         start_with_windows: false,
         cloud_enabled: false,
+        voice: "heart",
       }),
     );
   });
@@ -91,6 +95,7 @@ describe("SettingsView", () => {
         speak_replies: true,
         start_with_windows: false,
         cloud_enabled: false,
+        voice: "heart",
       },
       warning: null,
     });
@@ -109,6 +114,7 @@ describe("SettingsView", () => {
         speak_replies: true,
         start_with_windows: false,
         cloud_enabled: false,
+        voice: "heart",
       }),
     );
   });
@@ -188,6 +194,7 @@ describe("SettingsView", () => {
         speak_replies: false,
         start_with_windows: true,
         cloud_enabled: false,
+        voice: "heart",
       }),
     );
   });
@@ -210,6 +217,7 @@ describe("SettingsView", () => {
         speak_replies: true,
         start_with_windows: false,
         cloud_enabled: false,
+        voice: "heart",
       }),
     );
   });
@@ -227,6 +235,7 @@ describe("SettingsView", () => {
       expect(api.saveSettings).toHaveBeenCalledExactlyOnceWith({
         ...base.settings,
         cloud_enabled: true,
+        voice: "heart",
       }),
     );
   });
@@ -273,5 +282,17 @@ describe("SettingsView", () => {
     await userEvent.click(screen.getByRole("button", { name: "Back" }));
 
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("saves the chosen voice with the other settings", async () => {
+    loaded(base);
+    render(<SettingsView onClose={vi.fn()} />);
+    await userEvent.selectOptions(await screen.findByLabelText("Voice"), "emma");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(api.saveSettings).toHaveBeenCalledExactlyOnceWith({ ...base.settings, voice: "emma" }),
+    );
+    expect(screen.getByRole("button", { name: "Preview" })).toBeEnabled();
   });
 });

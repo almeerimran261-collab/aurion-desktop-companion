@@ -2,6 +2,7 @@ pub mod autostart;
 pub mod commands;
 pub mod island;
 mod migrate;
+pub mod natural_voice;
 pub mod shortcut;
 mod tray;
 pub mod voice_runtime;
@@ -19,8 +20,9 @@ use milo_core::{Assistant, KnownFolders, CONFIRM_TIMEOUT};
 use safety::AuditLog;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 use tauri_plugin_autostart::MacosLauncher;
-use voice::{CancelToken, CpalRecorder, SystemTts, WhisperCli};
+use voice::{kokoro_files, CancelToken, CpalRecorder, KokoroTts, SystemTts, TtsEngine, WhisperCli};
 
+use crate::natural_voice::{LoadMarker, NaturalEngine, Speaker};
 use crate::shortcut::{VoiceKey, VoiceKeys};
 use crate::voice_runtime::VoiceRuntime;
 
@@ -56,7 +58,9 @@ pub fn run() {
             commands::open_settings,
             commands::has_api_key,
             commands::set_api_key,
-            commands::delete_api_key
+            commands::delete_api_key,
+            commands::get_voice_status,
+            commands::preview_voice
         ])
         .setup(|app| {
             tray::setup(app)?;
@@ -115,13 +119,27 @@ pub fn run() {
             .with_cloud(Box::new(Groq::new(secrets.clone())), KnownFolders::system())
             .with_window_visible(Box::new(move || window::is_seen(&window_handle)))
             .with_app_lister(Box::new(actions::installed_apps));
-            match SystemTts::new() {
-                Ok(tts) => assistant = assistant.with_speaker(Box::new(tts)),
-                Err(err) => add_warning(
-                    &mut snapshot,
-                    format!("Spoken replies are unavailable ({err})."),
-                ),
-            }
+            // The Windows voice speaks at once; the natural voice takes over once it has
+            // loaded (a few seconds, off this thread). Start-up never waits for it.
+            let system = match SystemTts::new() {
+                Ok(tts) => Some(Box::new(tts) as Box<dyn TtsEngine>),
+                Err(err) => {
+                    add_warning(
+                        &mut snapshot,
+                        format!("The Windows voice is unavailable ({err})."),
+                    );
+                    None
+                }
+            };
+            let speaker = Speaker::new(system, snapshot.settings.voice);
+            let load_marker = Arc::new(LoadMarker::new(voice_dir.join(natural_voice::LOAD_MARKER)));
+            load_natural_voice_in_background(
+                speaker.clone(),
+                voice_dir.join("kokoro"),
+                Arc::clone(&load_marker),
+            );
+            app.manage(load_marker);
+            assistant = assistant.with_speaker(Box::new(speaker.clone()));
             assistant.set_speak_replies(snapshot.settings.speak_replies);
             assistant.set_cloud_enabled(snapshot.settings.cloud_enabled);
             let assistant = Arc::new(assistant);
@@ -147,6 +165,7 @@ pub fn run() {
 
             app.manage(assistant);
             app.manage(commands::Secrets(secrets));
+            app.manage(speaker);
             app.manage(runtime);
             app.manage(VoiceKeys(keys));
 
@@ -195,6 +214,11 @@ pub fn run() {
                 // Also waits (briefly) for the recognizer to be killed and the WAV removed.
                 runtime.shutdown(QUIT_WAIT);
             }
+            // Quitting while the natural voice loads is not a crash: don't let the marker turn
+            // the voice off at the next start.
+            if let Some(marker) = app.try_state::<Arc<LoadMarker>>() {
+                marker.clear();
+            }
         }
     });
 }
@@ -208,6 +232,46 @@ fn load_apps_in_background(assistant: Arc<Assistant>) {
         .spawn(move || assistant.refresh_apps())
     {
         eprintln!("milo: could not start reading the installed apps: {err}");
+    }
+}
+
+/// Load the natural voice from `dir` on its own thread and hand it to `speaker`. Until then,
+/// and if it is missing or fails to load, the Windows voice speaks and Settings says why.
+/// `marker` turns the natural voice off when an earlier load never finished.
+fn load_natural_voice_in_background(
+    speaker: Speaker,
+    dir: std::path::PathBuf,
+    marker: Arc<LoadMarker>,
+) {
+    let loader = speaker.clone();
+    let started = std::thread::Builder::new()
+        .name("milo-natural-voice".into())
+        .spawn(move || {
+            // A panic in here still ends with a status that is not "Loading".
+            natural_voice::load_natural(&loader, || {
+                let files = kokoro_files(&dir).map(|_| ());
+                let (engine, status) = natural_voice::pick_engine(files, &marker, || {
+                    KokoroTts::new(&dir, loader.voice().speaker_id())
+                });
+                if let Some(problem) = engine.is_none().then_some(&status.detail) {
+                    eprintln!("milo: {problem}");
+                }
+                (
+                    engine.map(|engine| Arc::new(engine) as Arc<dyn NaturalEngine>),
+                    status,
+                )
+            });
+        });
+    if let Err(err) = started {
+        speaker.install(
+            None,
+            contracts::VoiceStatus {
+                engine: contracts::VoiceEngine::System,
+                detail: format!(
+                    "The natural voice couldn't start loading ({err}). Using the Windows voice."
+                ),
+            },
+        );
     }
 }
 
@@ -359,6 +423,12 @@ mod tests {
     fn manifest_lists_every_registered_command() {
         let registered = registered_commands(LIB_SOURCE);
         assert!(!registered.is_empty(), "found no registered commands");
+        for voice_command in ["get_voice_status", "preview_voice"] {
+            assert!(
+                registered.contains(voice_command),
+                "{voice_command} is not registered"
+            );
+        }
         // A command missing from the manifest list needs no permission, so every window could
         // call it. A name only in the manifest is dead. Both sides must match exactly.
         assert_eq!(
@@ -404,6 +474,9 @@ mod tests {
                 "allow-set-api-key",
                 "allow-delete-api-key",
                 "allow-clear-chat",
+                // The voice status line and the Preview button: Settings only, never the island.
+                "allow-get-voice-status",
+                "allow-preview-voice",
             ])
         );
     }

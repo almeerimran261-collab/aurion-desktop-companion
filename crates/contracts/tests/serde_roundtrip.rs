@@ -109,6 +109,7 @@ fn settings_round_trips_through_json() {
         speak_replies: false,
         start_with_windows: true,
         cloud_enabled: true,
+        voice: contracts::NaturalVoice::Emma,
     };
     let json = serde_json::to_string(&s).unwrap();
     assert!(
@@ -122,4 +123,77 @@ fn partial_json_fills_missing_fields() {
     let s: contracts::UserSettings = serde_json::from_str(r#"{"apps":[]}"#).unwrap();
     assert_eq!(s.shortcut, contracts::DEFAULT_SHORTCUT);
     assert!(s.sites.is_empty());
+}
+
+#[test]
+fn natural_voice_defaults_to_heart_and_has_fixed_speakers_and_labels() {
+    use contracts::NaturalVoice;
+    assert_eq!(NaturalVoice::default(), NaturalVoice::Heart);
+    assert_eq!(
+        contracts::UserSettings::default().voice,
+        NaturalVoice::Heart
+    );
+    assert_eq!(NaturalVoice::Heart.speaker_id(), 3);
+    assert_eq!(NaturalVoice::Adam.speaker_id(), 11);
+    assert_eq!(NaturalVoice::Emma.speaker_id(), 21);
+    assert_eq!(NaturalVoice::Heart.label(), "Heart (US, woman)");
+    assert_eq!(NaturalVoice::Adam.label(), "Adam (US, man)");
+    assert_eq!(NaturalVoice::Emma.label(), "Emma (UK, woman)");
+}
+
+#[test]
+fn every_natural_voice_round_trips_as_lowercase() {
+    use contracts::NaturalVoice;
+    for (voice, name) in [
+        (NaturalVoice::Heart, "heart"),
+        (NaturalVoice::Adam, "adam"),
+        (NaturalVoice::Emma, "emma"),
+    ] {
+        assert_eq!(
+            serde_json::to_string(&voice).unwrap(),
+            format!("\"{name}\"")
+        );
+        assert_eq!(roundtrip(&voice), voice);
+        let s = contracts::UserSettings {
+            voice,
+            ..Default::default()
+        };
+        assert_eq!(roundtrip(&s), s);
+    }
+}
+
+#[test]
+fn settings_without_voice_load_heart() {
+    let s: contracts::UserSettings =
+        serde_json::from_str(r#"{"shortcut":"Ctrl+Shift+K"}"#).unwrap();
+    assert_eq!(s.voice, contracts::NaturalVoice::Heart);
+}
+
+#[test]
+fn unknown_or_malformed_voice_loads_heart() {
+    for bad in [r#""nobody""#, "7", "null", r#"{"a":1}"#, "[]"] {
+        let json = format!(r#"{{"shortcut":"Ctrl+Shift+K","voice":{bad}}}"#);
+        let s: contracts::UserSettings = serde_json::from_str(&json).unwrap();
+        assert_eq!(s.voice, contracts::NaturalVoice::Heart, "{bad}");
+        assert_eq!(s.shortcut, "Ctrl+Shift+K");
+    }
+}
+
+#[test]
+fn voice_status_serializes_with_lowercase_engine_names() {
+    use contracts::{VoiceEngine, VoiceStatus};
+    for (engine, name) in [
+        (VoiceEngine::Natural, "natural"),
+        (VoiceEngine::System, "system"),
+    ] {
+        let status = VoiceStatus {
+            engine,
+            detail: "why".into(),
+        };
+        assert_eq!(
+            serde_json::to_string(&status).unwrap(),
+            format!(r#"{{"engine":"{name}","detail":"why"}}"#)
+        );
+        assert_eq!(roundtrip(&status), status);
+    }
 }

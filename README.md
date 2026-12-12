@@ -113,6 +113,22 @@ Names Milo reads differently:
 - **Push-to-talk key already in use by another program:** Milo says so on save or at start-up. The summon key still works. Choose another push-to-talk key in Settings.
 - **"I didn't hear anything.":** nothing was recorded or understood. Hold the key a little longer, speak closer to the microphone, and check the right microphone is the Windows default. Very short or empty results, and common phrases the recognizer invents on silence such as "thank you", are treated the same way.
 
+### Natural voice (optional)
+
+Milo speaks with the Windows voice until a better one is installed. The natural voice is Kokoro, which runs on your own computer; no text is sent anywhere to speak it.
+
+1. One-time setup: run `powershell -NoProfile -ExecutionPolicy Bypass -File tools\fetch-voice.ps1` (see [tools/README.md](tools/README.md)). It downloads about 132 MB once, checks it, and installs six files (mostly the 114 MB model) into `%APPDATA%\dev.milo.desktop\voice\kokoro\`.
+2. Restart Milo. It loads the natural voice in the background a couple of seconds after start-up; until then, and whenever the files are missing or fail to load, the Windows voice speaks.
+3. Open **Settings**. The status line under the **Voice** dropdown says which voice is in use and why (for example, which files are missing). Pick Heart, Adam or Emma and click Save, then **Preview** to hear the saved voice.
+
+Honest limits (none of this has been measured on a real machine yet):
+
+- Speech is generated at roughly real-time speed on an ordinary computer, so a long reply takes about as long to generate as to say.
+- **Esc** or **Cancel** takes effect at the end of the sentence being generated (about 1 to 2 seconds), not in the middle of a word. A new reply interrupts the one still being spoken.
+- Pronunciation comes from a word list, not from a rules engine (the GPL-licensed espeak-ng is deliberately not used). A word that is not in the list is replaced by its base form ("opened" becomes "open") or a respelling ("PDF" becomes "P D F"); if neither works it is skipped. So a few unusual names may be respelled or skipped, and tense or plural endings of unknown words may be dropped.
+
+Licences for the voice model and its runtime are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
 ### Adding your own apps and sites
 
 Open **Settings** (the gear on the island, or the tray menu). Under *Apps* click **Add app**, give it a name and the full path to its `.exe` (for example `C:\Tools\app.exe`), then **Save**. After that `open <name>` works immediately and runs without a question. Sites work the same way with a full `https://` address. You only need this for programs that are not in the [installed-app list](#installed-apps), or to give one your own name. Milo can start the built-in apps, the ones you enter here and installed apps; it never runs a program from a path you or the model type, and never passes it arguments of its own. (Web addresses, folders and documents can also be opened by typing them in full, subject to the safety checks.) Settings are stored in `%APPDATA%\dev.milo.desktop\settings.json`.
@@ -213,6 +229,18 @@ A person runs these with their own key. Replies come from a model, so wording an
 | Look at your Groq account page | Note what the free limits actually are | |
 | Look at `audit.jsonl` after the checks above | `source` and `decision` match what you did; no answer text and no key | |
 
+## Manual checks (natural voice)
+
+NOT yet run on a real machine. A person runs these after `tools\fetch-voice.ps1`:
+
+- [ ] `powershell -NoProfile -ExecutionPolicy Bypass -File tools\fetch-voice.ps1` ends with `Voice is set up.`, and `-VerifyOnly` prints `OK` for six files.
+- [ ] Restart Milo; after a few seconds Settings says it is using the natural voice; Preview speaks "Hi, I'm Milo. This is how I sound." in Heart, Adam and Emma.
+- [ ] A voice command is answered aloud in the chosen voice. Note how long a sentence takes to start and to finish.
+- [ ] Listen for words that go missing: a reply with negations written with a curly apostrophe ("don’t", "won’t", "can’t", "isn’t"; the "not" must be heard, or the meaning flips), numbers ("5 minutes", "10:30", "12/12/2026"; Milo writes them out as words before speaking) and an app name ("Spotify"). A developer run of the model with the lexicon only (no espeak) said the written-out numbers and the four negations, and skipped "Spotify" and "WhatsApp"; note what you hear.
+- [ ] Close Milo from the tray during the first seconds after start (while the natural voice loads), start it again: the natural voice still loads. If Settings instead says the natural voice didn't finish loading last time, run `tools\fetch-voice.ps1` again or delete `%APPDATA%\dev.milo.desktop\voice\kokoro-loading.marker`.
+- [ ] Esc during a long reply stops it by the end of the current sentence.
+- [ ] Rename or remove the `kokoro` folder, restart Milo: it still starts, speaks with the Windows voice, and the Settings status line explains why.
+
 ## Manual checks (easier commands)
 
 A person runs these. Which apps are installed differs per PC: record what you used and what happened. Not yet run.
@@ -268,6 +296,8 @@ Two things do not carry over:
 3. **Node + pnpm:** install Node LTS, then `npm.cmd install -g pnpm`.
    If PowerShell blocks `npm`/`pnpm` ("running scripts is disabled"), use the `.cmd` forms (`npm.cmd`, `pnpm.cmd`) instead of changing your execution policy.
 4. Check: `rustc --version; cargo --version; pnpm.cmd --version`
+
+The first Rust build downloads the prebuilt sherpa-onnx library for the natural voice (about 125 MB, about 1 GB unpacked under `target/`). Set `SHERPA_ONNX_LIB_DIR` or `SHERPA_ONNX_ARCHIVE_DIR` to use a local copy instead; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Run
 
@@ -348,7 +378,7 @@ crates/actions     executes Actions through an OS adapter; reads the installed-a
 crates/voice       recording, offline speech recognition (whisper.cpp) and text to speech
 crates/llm         cloud model interface, Groq adapter and API key storage
 crates/core        state machine and the command pipeline
-tools              fetch-whisper.ps1, the one-time voice setup script
+tools              fetch-whisper.ps1 and fetch-voice.ps1, the one-time voice setup scripts
 src-tauri          Tauri shell: island and Settings windows, tray, commands
 ui                 React: the island and the Settings screen
 ```

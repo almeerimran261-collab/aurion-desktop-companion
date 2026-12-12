@@ -102,6 +102,7 @@ pub fn normalize(s: &UserSettings) -> UserSettings {
         speak_replies: s.speak_replies,
         start_with_windows: s.start_with_windows,
         cloud_enabled: s.cloud_enabled,
+        voice: s.voice,
         apps: s
             .apps
             .iter()

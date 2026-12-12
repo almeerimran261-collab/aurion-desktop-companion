@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import type { NaturalVoice } from "../generated/NaturalVoice";
 import type { UserSettings } from "../generated/UserSettings";
 import * as api from "../tauriApi";
 
@@ -7,6 +8,8 @@ export interface UseSettings {
   settings: UserSettings | null;
   /** Whether cloud use is on in the settings in force; null until loaded. */
   savedCloud: boolean | null;
+  /** The voice in the settings in force; null until loaded. */
+  savedVoice: NaturalVoice | null;
   /** A notice from startup (for example a damaged file that was set aside). */
   warning: string | null;
   /** The backend's explanation when the last save was refused. */
@@ -19,6 +22,7 @@ export interface UseSettings {
 export function useSettings(): UseSettings {
   const [settings, setSettings] = useState<UserSettings | null>(null);
   const [savedCloud, setSavedCloud] = useState<boolean | null>(null);
+  const [savedVoice, setSavedVoice] = useState<NaturalVoice | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -31,6 +35,7 @@ export function useSettings(): UseSettings {
         if (disposed) return;
         setSettings(snapshot.settings);
         setSavedCloud(snapshot.settings.cloud_enabled);
+        setSavedVoice(snapshot.settings.voice);
         setWarning(snapshot.warning);
       })
       .catch((err: unknown) => {
@@ -49,6 +54,7 @@ export function useSettings(): UseSettings {
       await api.saveSettings(settings);
       setWarning(null);
       setSavedCloud(settings.cloud_enabled);
+      setSavedVoice(settings.voice);
       return true;
     } catch (err) {
       // Turning cloud use off takes effect even when the save fails.
@@ -60,7 +66,7 @@ export function useSettings(): UseSettings {
     }
   }, [settings]);
 
-  return { settings, savedCloud, warning, error, saving, update: setSettings, save };
+  return { settings, savedCloud, savedVoice, warning, error, saving, update: setSettings, save };
 }
 
 function message(err: unknown): string {

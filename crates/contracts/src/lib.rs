@@ -141,6 +141,71 @@ pub struct SiteEntry {
     pub url: String,
 }
 
+/// Which Kokoro speaker Milo's natural voice uses. A closed set, never free text.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum NaturalVoice {
+    #[default]
+    Heart,
+    Adam,
+    Emma,
+}
+
+impl NaturalVoice {
+    /// The speaker number inside the Kokoro voices file.
+    pub fn speaker_id(self) -> i32 {
+        match self {
+            Self::Heart => 3,
+            Self::Adam => 11,
+            Self::Emma => 21,
+        }
+    }
+
+    /// The name shown in Settings.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Heart => "Heart (US, woman)",
+            Self::Adam => "Adam (US, man)",
+            Self::Emma => "Emma (UK, woman)",
+        }
+    }
+}
+
+/// Which engine reads replies aloud.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum VoiceEngine {
+    /// The offline Kokoro voice.
+    Natural,
+    /// The Windows system voice.
+    System,
+}
+
+/// What Settings shows about the voice: the engine in use and, in plain words, why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct VoiceStatus {
+    pub engine: VoiceEngine,
+    pub detail: String,
+}
+
+/// An unknown or malformed voice falls back to Heart instead of making the whole settings
+/// file unreadable (it would be set aside as damaged and the user's apps lost).
+fn lenient_voice<'de, D: serde::Deserializer<'de>>(d: D) -> Result<NaturalVoice, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Lenient {
+        Known(NaturalVoice),
+        Unknown(serde::de::IgnoredAny),
+    }
+    Ok(match Lenient::deserialize(d)? {
+        Lenient::Known(voice) => voice,
+        Lenient::Unknown(_) => NaturalVoice::default(),
+    })
+}
+
 /// Everything the user can configure. Stored as `settings.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(default)]
@@ -154,6 +219,9 @@ pub struct UserSettings {
     pub start_with_windows: bool,
     /// Whether commands may be sent to a cloud language model. Off unless the user turns it on.
     pub cloud_enabled: bool,
+    /// The natural voice used for spoken replies.
+    #[serde(deserialize_with = "lenient_voice")]
+    pub voice: NaturalVoice,
 }
 
 impl Default for UserSettings {
@@ -166,6 +234,7 @@ impl Default for UserSettings {
             speak_replies: true,
             start_with_windows: false,
             cloud_enabled: false,
+            voice: NaturalVoice::default(),
         }
     }
 }

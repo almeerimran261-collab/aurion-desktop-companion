@@ -64,3 +64,21 @@ export function hideWindow(): Promise<void> {
 export function onFocusInput(callback: () => void): Promise<() => void> {
   return listen(FOCUS_EVENT, () => callback());
 }
+
+/** Must match `CHAT_CLEARED_EVENT` in src-tauri/src/commands.rs. */
+export const CHAT_CLEARED_EVENT = "milo://chat-cleared";
+
+/** Resize the island to `height` logical pixels. */
+export function resizeIsland(height: number): Promise<void> {
+  return invoke<void>("resize_island", { height });
+}
+
+/** Open the Settings window. */
+export function openSettings(): Promise<void> {
+  return invoke<void>("open_settings");
+}
+
+/** Called when the chat is cleared from any window. Resolves to an unsubscribe function. */
+export function onChatCleared(callback: () => void): Promise<() => void> {
+  return listen(CHAT_CLEARED_EVENT, () => callback());
+}

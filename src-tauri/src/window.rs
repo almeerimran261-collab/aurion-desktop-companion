@@ -67,6 +67,11 @@ pub fn is_seen(app: &AppHandle) -> bool {
     })
 }
 
+/// Only the main window is the island.
+pub fn is_island_label(label: &str) -> bool {
+    label == "main"
+}
+
 fn seen(visible: bool, minimized: bool) -> bool {
     visible && !minimized
 }
@@ -75,7 +80,7 @@ fn seen(visible: bool, minimized: bool) -> bool {
 mod tests {
     use std::cell::RefCell;
 
-    use super::{hide_in_order, seen};
+    use super::{hide_in_order, is_island_label, seen};
 
     #[test]
     fn a_hide_stops_the_microphone_first_and_drops_the_question_last() {
@@ -93,5 +98,13 @@ mod tests {
         assert!(!seen(true, true));
         assert!(!seen(false, false));
         assert!(!seen(false, true));
+    }
+
+    #[test]
+    fn only_the_main_label_is_the_island() {
+        assert!(is_island_label("main"));
+        assert!(!is_island_label("settings"));
+        assert!(!is_island_label(""));
+        assert!(!is_island_label("Main"));
     }
 }

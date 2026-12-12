@@ -230,20 +230,34 @@ fn bind_push_to_talk(app: &AppHandle, shortcut: &str) -> Result<(), String> {
         .map_err(|err| err.to_string())
 }
 
-/// Show and focus the window and tell the UI to focus its input; if it is already in front,
-/// hide it instead.
+/// What the summon key does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SummonAction {
+    Hide,
+    Show,
+}
+
+/// The summon key toggles by visibility alone: Windows may refuse the island focus, and a
+/// rule that also needed focus could then never hide it.
+fn summon_action(visible: bool) -> SummonAction {
+    if visible {
+        SummonAction::Hide
+    } else {
+        SummonAction::Show
+    }
+}
+
+/// Show and focus the window and tell the UI to focus its input; if it is visible, hide it
+/// instead.
 fn summon_or_hide(app: &AppHandle) {
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
-    let in_front = window.is_visible().unwrap_or(false) && window.is_focused().unwrap_or(false);
-    if in_front {
+    if summon_action(window.is_visible().unwrap_or(false)) == SummonAction::Hide {
         crate::window::hide_main(app);
         return;
     }
-    let _ = window.unminimize();
-    let _ = window.show();
-    let _ = window.set_focus();
+    crate::island::show(app);
     if let Err(err) = app.emit(FOCUS_EVENT, ()) {
         eprintln!("milo: could not tell the UI to focus its input: {err}");
     }
@@ -291,6 +305,16 @@ mod tests {
 
     const SUMMON: &str = "Ctrl+Alt+A";
     const TALK: &str = "Ctrl+Alt+V";
+
+    #[test]
+    fn the_summon_key_hides_a_visible_island_focused_or_not() {
+        assert_eq!(summon_action(true), SummonAction::Hide);
+    }
+
+    #[test]
+    fn the_summon_key_shows_a_hidden_island() {
+        assert_eq!(summon_action(false), SummonAction::Show);
+    }
 
     #[test]
     fn startup_binds_both_when_both_are_free() {

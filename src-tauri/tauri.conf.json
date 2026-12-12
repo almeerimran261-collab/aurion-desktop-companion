@@ -14,9 +14,16 @@
       {
         "label": "main",
         "title": "Milo",
-        "width": 420,
-        "height": 360,
-        "resizable": true
+        "width": 340,
+        "height": 48,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "resizable": false,
+        "visible": false,
+        "shadow": false,
+        "focus": true
       }
     ],
     "security": {

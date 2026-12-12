@@ -3,13 +3,15 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Manager};
 
 const SHOW_ID: &str = "show";
+const SETTINGS_ID: &str = "settings";
 const QUIT_ID: &str = "quit";
 
-/// Create the tray icon: left click toggles the window; the menu has Show and Quit.
+/// Create the tray icon: left click toggles the window; the menu has Show, Settings and Quit.
 pub fn setup(app: &tauri::App) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, SHOW_ID, "Show", true, None::<&str>)?;
+    let settings = MenuItem::with_id(app, SETTINGS_ID, "Settings", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, QUIT_ID, "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show, &quit])?;
+    let menu = Menu::with_items(app, &[&show, &settings, &quit])?;
 
     let mut builder = TrayIconBuilder::new()
         .tooltip("Milo")
@@ -17,6 +19,7 @@ pub fn setup(app: &tauri::App) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
             SHOW_ID => show_window(app),
+            SETTINGS_ID => crate::commands::open_settings_window(app),
             QUIT_ID => app.exit(0),
             _ => {}
         })
@@ -39,10 +42,7 @@ pub fn setup(app: &tauri::App) -> tauri::Result<()> {
 }
 
 fn show_window(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.show();
-        let _ = window.set_focus();
-    }
+    crate::island::show(app);
 }
 
 fn toggle_window(app: &AppHandle) {

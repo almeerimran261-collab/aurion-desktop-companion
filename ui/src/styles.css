@@ -18,38 +18,21 @@
     --bad: #ff8a80;
   }
 }
+html.island,
+html.island body,
+html.island #root {
+  background: transparent;
+}
 body {
   margin: 0;
   background: var(--bg);
   color: var(--fg);
 }
-.panel {
+.settings-window {
   display: grid;
   gap: 12px;
   padding: 16px;
 }
-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-h1 {
-  font-size: 1.1rem;
-  margin: 0;
-  letter-spacing: 0.08em;
-}
-.badge {
-  padding: 2px 10px;
-  border-radius: 999px;
-  border: 1px solid currentColor;
-  font-size: 0.8rem;
-}
-.badge-idle { color: var(--muted); }
-.badge-listening { color: var(--accent); }
-.badge-processing { color: var(--accent); }
-.badge-speaking { color: var(--ok); }
-.badge-confirming { color: var(--accent); font-weight: 600; }
-.badge-error { color: var(--bad); }
 .command-form {
   display: grid;
   grid-template-columns: 1fr auto;
@@ -128,4 +111,88 @@ button:disabled { cursor: default; opacity: 0.5; }
 }
 @media (prefers-reduced-motion: reduce) {
   .mic-dot { animation: none; }
+}
+
+/* The island: an always-light frosted glass card on a transparent window. */
+.island-root {
+  --fg: #16181d;
+  --muted: #5b6270;
+  --accent: #2f6fed;
+  --ok: #1a7f46;
+  --bad: #b3261e;
+  color-scheme: light;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 8px 12px;
+  font-size: 13px;
+  color: #16181d;
+  background: rgba(255, 255, 255, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  border-radius: 20px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+  backdrop-filter: blur(18px);
+  transition: border-radius 150ms ease, padding 150ms ease;
+}
+.island-root[data-mode="typing"],
+.island-root[data-mode="listening"],
+.island-root[data-mode="working"],
+.island-root[data-mode="speaking"],
+.island-root[data-mode="done"] {
+  border-radius: 999px;
+  padding: 4px 10px;
+  /* Never shorter than the window's MIN_HEIGHT (40 logical px in island.rs), so no
+     transparent strip is left below the pill. */
+  min-height: 40px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+/* A start-up warning makes the typing island two lines tall: a card, not a pill. */
+.island-root[data-mode="typing"]:has(.island-warning) { border-radius: 20px; }
+.island-warning {
+  margin: 0 0 6px;
+  padding: 0 4px;
+  color: var(--bad);
+  font-size: 0.9em;
+  overflow-wrap: anywhere;
+}
+.island-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.island-row .command-form { flex: 1; min-width: 0; }
+.island-root .command-form label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.island-root .command-form { display: flex; gap: 6px; }
+.island-root .command-form input { flex: 1; min-width: 0; border-radius: 999px; }
+.island-root input,
+.island-root button { background: rgba(255, 255, 255, 0.7); padding: 4px 10px; font-size: inherit; }
+.island-settings { border-radius: 50%; padding: 4px 8px; }
+.island-note { margin: 0; flex: 1; color: var(--muted); }
+.island-root .mic-indicator { flex: 1; }
+.island-root .mic-on { padding: 3px 8px; border-radius: 999px; }
+.island-root .result { overflow-wrap: anywhere; }
+/* --island-max-height is 60 percent of the SCREEN, set from window.screen by Island.tsx
+   (vh would be the island window's own height, which only follows the content). */
+.island-scroll,
+.island-root .confirm {
+  max-height: calc(var(--island-max-height, 480px) - 80px);
+  overflow: auto;
+}
+.island-root .confirm { border-radius: 16px; }
+.island-root .confirm-buttons {
+  position: sticky;
+  bottom: 0;
+  padding-top: 6px;
+  background: rgba(255, 255, 255, 0.92);
+}
+@media (prefers-reduced-motion: reduce) {
+  .island-root { transition: none; }
 }

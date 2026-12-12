@@ -2,6 +2,25 @@
 
 See the full design: [specs/2026-12-02-milo-design.md](superpowers/specs/2026-12-02-milo-design.md), for the cloud model [specs/2026-12-07-m4-cloud-llm-design.md](superpowers/specs/2026-12-07-m4-cloud-llm-design.md), and [specs/2026-12-08-easier-commands-design.md](superpowers/specs/2026-12-08-easier-commands-design.md), which replaces the cloud design's rule that every suggestion waits for a Yes.
 
+## Windows (the island and Settings)
+
+Milo has two windows. Both load the same UI bundle; `ui/src/main.tsx` picks the screen from the window's label (`windowKind`).
+
+| Window | Label | What it is | Capability file |
+|---|---|---|---|
+| The island | `main` | Borderless, transparent, always on top, no taskbar button, not resizable by the user, hidden at start (`tauri.conf.json`). Questions, the microphone indicator, results and answers. | `capabilities/default.json` |
+| Settings | `settings` | A normal, resizable, titled window, created on demand by `open_settings_window` (the ⚙ on the island, or the tray menu's "Settings"). Only one exists; a second request shows and focuses it. | `capabilities/settings.json` |
+
+- **The `main` label is kept** for the island, so everything that already hides, shows or checks `main` keeps working.
+- **Scoping.** Hiding, minimizing, closing and "seen" apply to the island only (`window::is_island_label`). The Settings window never counts as seen for the microphone or for a question, and closing it never stops the microphone or drops a question. Only the island subscribes to assistant events, so a question can only ever appear there. Quit closes everything; hiding from the tray or `Esc` affects the island only.
+- **Capability split.** `src-tauri/build.rs` lists every command in a Tauri app manifest (`AppManifest::commands`), so each command needs an `allow-<command>` permission. The island is granted `core:default` and `allow-submit-command`, `allow-cancel`, `allow-answer-confirmation`, `allow-clear-chat`, `allow-get-settings`, `allow-hide-window`, `allow-resize-island` and `allow-open-settings`. The Settings window is granted `core:default` and `allow-get-settings`, `allow-save-settings`, `allow-has-api-key`, `allow-set-api-key`, `allow-delete-api-key` and `allow-clear-chat`. So the island cannot save settings or touch the API key, and the Settings window cannot run commands or answer questions. Two tests in `src-tauri/src/lib.rs` hold this: the command list in `build.rs` must equal the `generate_handler!` list (a command missing from the manifest would be callable by every window), and each capability file must grant exactly the permissions above.
+- **Placement and size (`src-tauri/src/island.rs`).** Pure functions choose the monitor holding the pointer (or the nearest one), the top-centre position inside its work area, and clamp the height between a minimum and 60 percent of the work area. `island::show` places, unminimizes, shows and asks for focus (best effort; Windows may refuse). The UI reports its content height through the `resize_island` command, which clamps it and re-places the island on the screen it is already on; the pointer picks the screen only at summon time. It does nothing while the window is hidden or minimized.
+- **Chat cleared.** `clear_chat` emits the app event `milo://chat-cleared` (`CHAT_CLEARED_EVENT` in `commands.rs`, mirrored in `ui/src/tauriApi.ts`) so that clearing the chat from Settings makes the island drop an answer it is showing.
+- **UI structure.** `ui/src/island/mode.ts` decides what the island draws from the assistant state, the last result, the pending question and any start-up warning (`islandMode`, `isIdle`; priority: question, listening, working, speaking, failed, answer, done, typing). `ui/src/island/Island.tsx` draws it. `ui/src/island/useIslandLifecycle.ts` holds the timers (hide 4 seconds after a done result, never while a question, answer, failure or microphone indicator shows), the focus rules (an island that never had focus is not hidden by losing it), the `Esc` key, size reporting and the chat-cleared listener. Every hide goes through the `hide_window` command and so through `window::hide_main`. `ui/src/SettingsApp.tsx` is the Settings screen, unchanged in content.
+- **Start-up.** A normal launch shows the island once; a launch with `--hidden` (autostart) stays hidden. A settings-file or shortcut warning found at start is shown on the island at the next summon, once, and stays in Settings.
+
+Not yet confirmed on a real screen: the transparency and frosted look, focus when summoned by shortcut or by voice, multi-monitor placement and the absence of click-blocking area. See the README's "Manual checks (island window)".
+
 ## Shared types (`crates/contracts`)
 
 Rust is the source of truth. `cargo test -p contracts` regenerates the TypeScript in `ui/src/generated/`; CI fails if the generated files are out of date, so the Rust and TypeScript sides cannot drift.

@@ -290,4 +290,14 @@ describe("useAssistant", () => {
 
     expect(result.current.lastResult).toEqual({ type: "Failed", reason: "no backend" });
   });
+  it("clearResult_drops_the_shown_result", async () => {
+    const { result } = renderHook(() => useAssistant());
+    await waitFor(() => expect(api.listener).not.toBeNull());
+    emit({ type: "Finished", result: { type: "Failed", reason: "No." } });
+    expect(result.current.lastResult).not.toBeNull();
+
+    act(() => result.current.clearResult());
+
+    expect(result.current.lastResult).toBeNull();
+  });
 });

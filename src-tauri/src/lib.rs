@@ -1,5 +1,6 @@
 pub mod autostart;
 pub mod commands;
+pub mod island;
 mod migrate;
 pub mod shortcut;
 mod tray;
@@ -41,6 +42,8 @@ pub fn run() {
             Some(vec![autostart::HIDDEN_FLAG]),
         ))
         .manage(shortcut::ActiveShortcut::default())
+        // Keep in step with the command list in build.rs: each window may call only the
+        // commands its capability file allows.
         .invoke_handler(tauri::generate_handler![
             commands::submit_command,
             commands::cancel,
@@ -49,6 +52,8 @@ pub fn run() {
             commands::hide_window,
             commands::answer_confirmation,
             commands::clear_chat,
+            commands::resize_island,
+            commands::open_settings,
             commands::has_api_key,
             commands::set_api_key,
             commands::delete_api_key
@@ -156,10 +161,18 @@ pub fn run() {
             }
             app.manage(commands::SettingsPath(settings_path));
             app.manage(commands::ActiveSettings(std::sync::Mutex::new(snapshot)));
+
+            // Launching Milo by hand counts as summoning it; an autostart launch stays hidden.
+            if !autostart::started_hidden(&args) {
+                island::show(app.handle());
+            }
             Ok(())
         })
         // Closing the window hides it to the tray; "Quit" in the tray menu exits.
         .on_window_event(|window, event| {
+            if !window::is_island_label(window.label()) {
+                return;
+            }
             match event {
                 WindowEvent::CloseRequested { api, .. } => {
                     api.prevent_close();
@@ -228,13 +241,7 @@ fn spawn_voice_thread(
 
 /// Bring the window up while listening, so the microphone is never on unseen.
 fn show_window(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.unminimize();
-        let _ = window.show();
-        // Best effort: Windows may refuse to hand over the foreground. Without focus, Esc
-        // would go to the previous app.
-        let _ = window.set_focus();
-    }
+    island::show(app);
 }
 
 /// A question does not stay open for ever: after `CONFIRM_TIMEOUT` it is dropped, unless it
@@ -284,12 +291,122 @@ fn add_warning(snapshot: &mut SettingsSnapshot, message: String) {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
 
     use contracts::{AssistantEvent, AssistantState, Confirmation};
 
     use super::expire_later;
+
+    /// The island's capability (`main`).
+    const ISLAND_CAPABILITY: &str = include_str!("../capabilities/default.json");
+    /// The settings window's capability.
+    const SETTINGS_CAPABILITY: &str = include_str!("../capabilities/settings.json");
+    /// This file, to read the commands registered in `generate_handler!`.
+    const LIB_SOURCE: &str = include_str!("lib.rs");
+    /// The build script, to read the commands listed in the app manifest.
+    const BUILD_SOURCE: &str = include_str!("../build.rs");
+
+    fn json(capability: &str) -> serde_json::Value {
+        serde_json::from_str(capability).expect("a capability file is valid JSON")
+    }
+
+    fn strings(value: &serde_json::Value, key: &str) -> BTreeSet<String> {
+        value[key]
+            .as_array()
+            .unwrap_or_else(|| panic!("`{key}` is a list"))
+            .iter()
+            .map(|item| item.as_str().expect("a string").to_owned())
+            .collect()
+    }
+
+    fn set(names: &[&str]) -> BTreeSet<String> {
+        names.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    /// The text between the first `open` and the next `]` after it.
+    fn list_after<'a>(source: &'a str, open: &str) -> &'a str {
+        let start = source.find(open).expect("the list is in the source") + open.len();
+        let end = source[start..].find(']').expect("the list is closed") + start;
+        &source[start..end]
+    }
+
+    /// Every `commands::name` in the `generate_handler!` list.
+    fn registered_commands(lib_source: &str) -> BTreeSet<String> {
+        list_after(lib_source, "generate_handler![")
+            .split("commands::")
+            .skip(1)
+            .map(|rest| {
+                rest.chars()
+                    .take_while(|c| c.is_alphanumeric() || *c == '_')
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// Every string literal in the app manifest's command list.
+    fn manifest_commands(build_source: &str) -> BTreeSet<String> {
+        list_after(build_source, ".commands(&[")
+            .split('"')
+            .skip(1)
+            .step_by(2)
+            .map(str::to_owned)
+            .collect()
+    }
+
+    #[test]
+    fn manifest_lists_every_registered_command() {
+        let registered = registered_commands(LIB_SOURCE);
+        assert!(!registered.is_empty(), "found no registered commands");
+        // A command missing from the manifest list needs no permission, so every window could
+        // call it. A name only in the manifest is dead. Both sides must match exactly.
+        assert_eq!(
+            registered,
+            manifest_commands(BUILD_SOURCE),
+            "generate_handler! in lib.rs and the command list in build.rs differ"
+        );
+    }
+
+    #[test]
+    fn the_island_gets_exactly_its_permissions() {
+        let island = json(ISLAND_CAPABILITY);
+        assert_eq!(strings(&island, "windows"), set(&["main"]));
+        assert_eq!(
+            strings(&island, "permissions"),
+            set(&[
+                "core:default",
+                "allow-submit-command",
+                "allow-cancel",
+                "allow-answer-confirmation",
+                "allow-clear-chat",
+                "allow-get-settings",
+                "allow-hide-window",
+                "allow-resize-island",
+                "allow-open-settings",
+            ])
+        );
+    }
+
+    #[test]
+    fn the_settings_window_gets_exactly_its_permissions() {
+        let settings = json(SETTINGS_CAPABILITY);
+        assert_eq!(strings(&settings, "windows"), set(&["settings"]));
+        assert_eq!(
+            strings(&settings, "permissions"),
+            set(&[
+                "core:default",
+                // The Back buttons close the window; core:default does not allow that.
+                "core:window:allow-close",
+                "allow-get-settings",
+                "allow-save-settings",
+                "allow-has-api-key",
+                "allow-set-api-key",
+                "allow-delete-api-key",
+                "allow-clear-chat",
+            ])
+        );
+    }
 
     #[test]
     fn a_question_is_expired_by_its_id_after_the_delay() {

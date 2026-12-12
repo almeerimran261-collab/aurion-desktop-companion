@@ -21,6 +21,10 @@ Milo has two windows. Both load the same UI bundle; `ui/src/main.tsx` picks the 
 
 Not yet confirmed on a real screen: the transparency and frosted look, focus when summoned by shortcut or by voice, multi-monitor placement and the absence of click-blocking area. See the README's "Manual checks (island window)".
 
+## Visualizer window
+
+`Intent::ShowVisualizer` goes through the router, safety, execute and audit path like other commands; the cloud model can neither receive nor produce it. The app's OS adapter opens the `visualizer` window (`src-tauri/src/visualizer.rs`), which may only listen for events and ask which view to show. The steps are computed in `ui/src/visualizer/` by pure functions.
+
 ## Shared types (`crates/contracts`)
 
 Rust is the source of truth. `cargo test -p contracts` regenerates the TypeScript in `ui/src/generated/`; CI fails if the generated files are out of date, so the Rust and TypeScript sides cannot drift.

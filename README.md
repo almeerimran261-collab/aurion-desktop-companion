@@ -137,6 +137,15 @@ Network folders and files are refused: a path written as `\\server\share`, and a
 
 Anything it doesn't understand, or that fails the safety checks, is reported as a clear error (with the cloud model on, some of these are [sent to it](#when-a-sentence-is-sent) first). Commands are recorded in `%APPDATA%\dev.milo.desktop\audit.jsonl`, including what was opened. When a name matched several installed apps, only the number of matches is recorded, not their names.
 
+## Visualizer
+
+A separate window that shows sorting and a linked list one step at a time, each step with a sentence. Open it by typing or saying `open visualizer`, `show me sorting`, `show me bubble sort` (or `selection sort`, `insertion sort`) or `show me linked list`, or choose **Visualizer** in the tray menu.
+
+- Sorting: bubble, selection and insertion sort on 2 to 20 whole numbers from 0 to 999, typed or random.
+- Linked list: insert at the front, end or a position, delete, and search; at most 12 items. Positions start at 0.
+- `Space` plays or pauses; the left and right arrows step.
+- It works offline and runs no code of yours. The cloud model is not involved.
+
 ## Cloud model (optional)
 
 With this on, a sentence the built-in commands can't handle is sent to [Groq](https://groq.com), which either answers it in words or suggests **one** thing to open, which then [opens at once](#suggestions) unless Milo [recognises it](#what-runs-at-once-and-what-asks) as a system tool, command window or installer. It is off by default, and the built-in commands work the same without it, with no internet and no key.
@@ -277,6 +286,17 @@ A person runs these, with the app built and started by hand. **Not yet run.** No
 - [ ] The island leaves no invisible area that blocks clicks: click just outside its visible edge, below it and beside it, and check the window underneath receives the click.
 - [ ] Frosted glass: the text is readable over a light, a dark and a busy background, in Windows light and dark mode.
 - [ ] Start Milo from the Start menu: the island shows once. Start it with Windows at sign-in: nothing shows until you summon it.
+
+## Manual checks (visualizer)
+
+NOT yet run on a real machine.
+
+- [ ] Open it by typing `show me bubble sort`, by saying `show me linked list`, and from the tray menu.
+- [ ] With the window already open or minimized, ask for another view: it comes to the front and switches.
+- [ ] Play, pause and step each sort; try your own numbers, 20 numbers and bad input.
+- [ ] Insert, delete and search in the linked list, including on an empty list and a full one.
+- [ ] Resize to the smallest size, use the keyboard, and check Windows light and dark mode.
+- [ ] Close the window: Milo keeps running in the tray.
 
 ## Coming from AURION
 

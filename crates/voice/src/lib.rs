@@ -3,6 +3,7 @@
 mod audio;
 mod kokoro;
 mod lexicon;
+mod numbers;
 mod recorder;
 mod stt;
 pub mod testing;

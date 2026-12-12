@@ -12,6 +12,7 @@ use cpal::{FromSample, SampleFormat};
 use sherpa_onnx::{GenerationConfig, OfflineTts, OfflineTtsConfig};
 
 use crate::lexicon::fill_lexicon_gaps;
+use crate::numbers::speak_numbers;
 use crate::{TtsEngine, VoiceError};
 
 const MODEL_FILE: &str = "model.int8.onnx";
@@ -197,11 +198,13 @@ impl KokoroTts {
     /// Makes and plays one utterance; returns early once `stop` is set.
     fn utter(&self, text: &str, stop: &Arc<AtomicBool>) -> Result<(), VoiceError> {
         let speaker = self.voice.load(Ordering::SeqCst);
+        // Numbers first: the word list has no digits, and the words they become are in it.
+        let text = speak_numbers(text);
         let made = if self.known.is_empty() {
-            self.synth.synthesize(text, speaker, stop)
+            self.synth.synthesize(&text, speaker, stop)
         } else {
             self.synth
-                .synthesize(&fill_lexicon_gaps(text, &self.known), speaker, stop)
+                .synthesize(&fill_lexicon_gaps(&text, &self.known), speaker, stop)
         };
         // A stop that landed while the audio was being made wins, even over
         // an error the cancelled engine may report.
@@ -657,6 +660,16 @@ mod tests {
         assert_eq!(
             *player.plays.lock().unwrap(),
             vec![(vec![0.25; 10], 24_000)]
+        );
+    }
+
+    #[test]
+    fn numbers_reach_the_engine_as_words() {
+        let (tts, synth, _player) = engine(Duration::ZERO, false);
+        tts.speak("3 apps at 10:30").unwrap();
+        assert_eq!(
+            *synth.calls.lock().unwrap(),
+            vec![("three apps at ten thirty".to_string(), 3)]
         );
     }
 
@@ -1174,12 +1187,25 @@ mod tests {
             "I opened Spotify, Visual Studio Code and WhatsApp.",
         ];
         for phrase in report_only {
-            let filled = fill_lexicon_gaps(phrase, &known);
+            let filled = fill_lexicon_gaps(&speak_numbers(phrase), &known);
             let after = crate::lexicon::unknown_words(&filled, &known);
             eprintln!("report only: {phrase:?} -> {filled:?} (words still missing {after:?})");
             let (samples, rate) = synth.synthesize(&filled, 3, &go).unwrap();
             eprintln!("  {:.2} s of audio", samples.len() as f64 / f64::from(rate));
         }
+        // Every word a number can turn into is in the real word list.
+        let numbers = speak_numbers(
+            "0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 30 40 50 60 70 80 90 \
+             100 1,000 1000000 1000000000 1st 2nd 3rd 4th 5th 8th 9th 12th 20th 30th 40th \
+             50th 60th 70th 80th 90th 100th 1000th 1000000th 1000000000th 3.5 50% -5 3-5 \
+             9:00 17:00 10:05",
+        );
+        let missing = crate::lexicon::unknown_words(&numbers, &known);
+        assert!(
+            missing.is_empty(),
+            "number words not in the list: {missing:?}"
+        );
+
         let text = fill_lexicon_gaps("I opened your notes and saved the file for you.", &known);
         for speaker in [3, 11, 21] {
             let started = Instant::now();

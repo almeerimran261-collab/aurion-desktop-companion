@@ -13,6 +13,9 @@ const VOICES: { value: NaturalVoice; label: string }[] = [
 /** How often to ask again while the natural voice is still loading. */
 const POLL_MS = 2000;
 
+/** How many times to try for a first status when the checks fail. */
+const FIRST_TRIES = 5;
+
 interface Props {
   /** The voice as shown, which may not be saved yet. */
   voice: NaturalVoice;
@@ -54,28 +57,33 @@ export function VoiceSettings({ voice, savedVoice = voice, onChange }: Props) {
   }, [voice, savedVoice]);
 
   // No event says the voice finished loading, so ask again until it has. A failed check
-  // keeps the last known status and, if that was loading, keeps asking.
+  // keeps the last known status and, if that was loading, keeps asking. Until a first status
+  // arrives, a failed check is retried (at most FIRST_TRIES checks in all).
   useEffect(() => {
     let disposed = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let wasLoading = false;
-    const later = () => {
-      if (!disposed && wasLoading) timer = setTimeout(check, POLL_MS);
+    let known = false;
+    let firstFailures = 0;
+    const later = (again: boolean) => {
+      if (!disposed && again) timer = setTimeout(check, POLL_MS);
     };
     const check = () => {
       api
         .getVoiceStatus()
         .then((next) => {
           if (disposed) return;
+          known = true;
           setStatus(next);
           setError(null);
           wasLoading = isLoading(next);
-          later();
+          later(wasLoading);
         })
         .catch((err: unknown) => {
           if (disposed) return;
           setError(message(err));
-          later();
+          if (!known) firstFailures += 1;
+          later(known ? wasLoading : firstFailures < FIRST_TRIES);
         });
     };
     check();

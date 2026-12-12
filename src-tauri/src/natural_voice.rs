@@ -3,6 +3,8 @@
 //! never waits for it; until it is ready (or when it fails) the Windows voice speaks.
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use contracts::{NaturalVoice, VoiceEngine, VoiceStatus};
@@ -43,10 +45,79 @@ pub fn load_natural(
     }
 }
 
+/// The file written in the voice folder (next to `kokoro\`) while the natural voice loads.
+/// `tools\fetch-voice.ps1` deletes it after a successful install; keep the names in step.
+pub const LOAD_MARKER: &str = "kokoro-loading.marker";
+
+/// Guards against a voice install that kills Milo while loading. The native engine may abort
+/// the whole process on a damaged or unusual model, which no panic handler can catch, and Milo
+/// would then die at every start. So a marker file is written just before the native load and
+/// deleted when the load returns (with the voice or with an ordinary error, or by a panic). A
+/// marker found at start means the last load never returned: the natural voice is skipped.
+pub struct LoadMarker {
+    path: PathBuf,
+    /// True while the marker on disk is the one this run wrote (only that one may be removed).
+    ours: AtomicBool,
+}
+
+impl LoadMarker {
+    pub fn new(path: PathBuf) -> Self {
+        Self {
+            path,
+            ours: AtomicBool::new(false),
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Removes the marker if this run wrote it. Called when the load returns, and when Milo
+    /// quits (a quit during the load is not a crash, so it must not turn the voice off). A
+    /// marker left by an earlier run stays.
+    pub fn clear(&self) {
+        if self.ours.swap(false, Ordering::SeqCst) {
+            if let Err(err) = std::fs::remove_file(&self.path) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("milo: could not remove {}: {err}", self.path.display());
+                }
+            }
+        }
+    }
+
+    fn write(&self) -> std::io::Result<()> {
+        std::fs::write(
+            &self.path,
+            "Milo is loading the natural voice. If this file is still here when Milo starts, the last load did not finish, so Milo uses the Windows voice. Run tools\\fetch-voice.ps1 again, or delete this file, to try the natural voice again.\r\n",
+        )?;
+        self.ours.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+/// Clears the marker when dropped, so a panic in the load clears it too.
+struct ClearOnDrop<'a>(&'a LoadMarker);
+
+impl Drop for ClearOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.clear();
+    }
+}
+
+/// What Settings shows when the last load never finished.
+fn unfinished_detail(marker: &Path) -> String {
+    format!(
+        "The natural voice didn't finish loading last time (Milo was closed or stopped while it loaded), so Milo is using the Windows voice. To try again, run tools\\fetch-voice.ps1 again, or delete {} and restart Milo.",
+        marker.display()
+    )
+}
+
 /// Decide which engine to use. `files` is the result of checking the voice folder (its error
-/// names what is missing); `load` is only called when the files are all there.
+/// names what is missing); `load` is only called when the files are all there and `marker`
+/// shows no unfinished earlier load.
 pub fn pick_engine<T>(
     files: Result<(), String>,
+    marker: &LoadMarker,
     load: impl FnOnce() -> Result<T, VoiceError>,
 ) -> (Option<T>, VoiceStatus) {
     let system = |detail: String| VoiceStatus {
@@ -56,7 +127,19 @@ pub fn pick_engine<T>(
     if let Err(missing) = files {
         return (None, system(format!("{missing} Using the Windows voice.")));
     }
-    match load() {
+    if marker.path().exists() {
+        return (None, system(unfinished_detail(marker.path())));
+    }
+    // Without a marker the load still goes ahead: the files passed every check, and a voice
+    // folder that can't be written to is no reason to lose the natural voice.
+    if let Err(err) = marker.write() {
+        eprintln!("milo: could not write {}: {err}", marker.path().display());
+    }
+    let loaded = {
+        let _clear = ClearOnDrop(marker);
+        load()
+    };
+    match loaded {
         Ok(engine) => (
             Some(engine),
             VoiceStatus {
@@ -248,9 +331,16 @@ mod tests {
     use voice::{TtsEngine, VoiceError};
 
     use super::{
-        load_natural, pick_engine, NaturalEngine, Speaker, LOADING_DETAIL, LOADING_SILENT_DETAIL,
-        PREVIEW_LINE,
+        load_natural, pick_engine, LoadMarker, NaturalEngine, Speaker, LOADING_DETAIL,
+        LOADING_SILENT_DETAIL, LOAD_MARKER, PREVIEW_LINE,
     };
+
+    /// A marker in a fresh temporary folder (no file there yet).
+    fn marker() -> (tempfile::TempDir, LoadMarker) {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = LoadMarker::new(dir.path().join(LOAD_MARKER));
+        (dir, marker)
+    }
 
     #[derive(Default)]
     struct Fake {
@@ -308,10 +398,12 @@ mod tests {
         let missing =
             "The natural voice files are missing from D:\\voice\\kokoro: voices.bin, tokens.txt.";
 
-        let (engine, status) = pick_engine::<()>(Err(missing.into()), || {
+        let (_dir, marker) = marker();
+        let (engine, status) = pick_engine::<()>(Err(missing.into()), &marker, || {
             panic!("nothing is loaded when files are missing")
         });
 
+        assert!(!marker.path().exists(), "no marker without a load");
         assert!(engine.is_none());
         assert_eq!(status.engine, VoiceEngine::System);
         assert!(
@@ -324,10 +416,19 @@ mod tests {
 
     #[test]
     fn a_load_error_picks_the_windows_voice_and_says_why() {
-        let (engine, status) = pick_engine::<()>(Ok(()), || {
+        let (_dir, marker) = marker();
+        let (engine, status) = pick_engine::<()>(Ok(()), &marker, || {
+            assert!(
+                marker.path().exists(),
+                "the marker is written before the load"
+            );
             Err(VoiceError::Speech("the model could not be loaded".into()))
         });
 
+        assert!(
+            !marker.path().exists(),
+            "an ordinary error removes the marker"
+        );
         assert!(engine.is_none());
         assert_eq!(status.engine, VoiceEngine::System);
         assert!(
@@ -340,10 +441,102 @@ mod tests {
 
     #[test]
     fn files_that_load_pick_the_natural_voice() {
-        let (engine, status) = pick_engine(Ok(()), || Ok(7));
+        let (_dir, marker) = marker();
+        let (engine, status) = pick_engine(Ok(()), &marker, || {
+            assert!(
+                marker.path().exists(),
+                "the marker is written before the load"
+            );
+            Ok(7)
+        });
 
         assert_eq!(engine, Some(7));
         assert_eq!(status, natural_ok());
+        assert!(
+            !marker.path().exists(),
+            "a finished load removes the marker"
+        );
+    }
+
+    #[test]
+    fn a_marker_left_by_an_unfinished_load_keeps_the_windows_voice_and_says_how_to_retry() {
+        let (_dir, marker) = marker();
+        std::fs::write(marker.path(), "left over").unwrap();
+
+        let (engine, status) = pick_engine::<()>(Ok(()), &marker, || {
+            panic!("a load that never finished is not tried again")
+        });
+
+        assert!(engine.is_none());
+        assert_eq!(status.engine, VoiceEngine::System);
+        let detail = &status.detail;
+        assert!(!detail.starts_with("Loading"), "{detail}");
+        assert!(detail.contains("didn't finish loading"), "{detail}");
+        assert!(detail.contains("Windows voice"), "{detail}");
+        assert!(detail.contains("tools\\fetch-voice.ps1"), "{detail}");
+        assert!(
+            detail.contains(&marker.path().display().to_string()),
+            "{detail}"
+        );
+        assert!(
+            marker.path().exists(),
+            "the marker stays until the user acts"
+        );
+    }
+
+    #[test]
+    fn deleting_the_marker_lets_the_next_start_try_again() {
+        let (_dir, left_over) = marker();
+        std::fs::write(left_over.path(), "left over").unwrap();
+        let (skipped, _) = pick_engine::<i32>(Ok(()), &left_over, || panic!("skipped"));
+        assert!(skipped.is_none());
+
+        std::fs::remove_file(left_over.path()).unwrap();
+        let next_start = LoadMarker::new(left_over.path().to_path_buf());
+        let (engine, status) = pick_engine(Ok(()), &next_start, || Ok(7));
+
+        assert_eq!(engine, Some(7));
+        assert_eq!(status, natural_ok());
+    }
+
+    #[test]
+    fn a_panic_in_the_load_removes_the_marker() {
+        let (_dir, marker) = marker();
+
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            pick_engine::<()>(Ok(()), &marker, || panic!("boom in the loader"))
+        }));
+
+        assert!(result.is_err());
+        assert!(!marker.path().exists(), "a panic is an ordinary failure");
+    }
+
+    #[test]
+    fn quitting_during_the_load_removes_the_marker_so_the_voice_is_not_disabled() {
+        let (_dir, marker) = marker();
+
+        // `clear` is what quitting Milo calls; here it lands while the load is still running.
+        let (engine, _) = pick_engine(Ok(()), &marker, || {
+            marker.clear();
+            Ok(7)
+        });
+
+        assert_eq!(engine, Some(7));
+        assert!(!marker.path().exists());
+    }
+
+    #[test]
+    fn quitting_never_removes_a_marker_left_by_an_earlier_run() {
+        let (_dir, marker) = marker();
+        std::fs::write(marker.path(), "left over").unwrap();
+        let _ = pick_engine::<()>(Ok(()), &marker, || panic!("skipped"));
+
+        marker.clear();
+
+        assert!(
+            marker.path().exists(),
+            "an earlier crash must not be forgotten"
+        );
     }
 
     #[test]
@@ -367,8 +560,12 @@ mod tests {
     fn a_failed_load_keeps_the_windows_voice_and_its_reason() {
         let system = Arc::new(Fake::default());
         let speaker = Speaker::new(Some(Box::new(Shared(system.clone()))), NaturalVoice::Heart);
-        let (_, status) =
-            pick_engine::<Arc<dyn NaturalEngine>>(Err("Files missing.".into()), || unreachable!());
+        let (_dir, marker) = marker();
+        let (_, status) = pick_engine::<Arc<dyn NaturalEngine>>(
+            Err("Files missing.".into()),
+            &marker,
+            || unreachable!(),
+        );
 
         speaker.install(None, status.clone());
         speaker.speak("hello").unwrap();

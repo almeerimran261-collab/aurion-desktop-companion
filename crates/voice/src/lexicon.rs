@@ -24,7 +24,8 @@ const MIN_STEM_CHARS: usize = 3;
 /// Rewrites every word of `text` that is not in `known` (lowercase words):
 /// first to a known stem ("opened" -> "open", "entries" -> "entry"), else to a
 /// known respelling ("PDF" -> "P D F"); anything else is left as it is.
-/// Punctuation, spacing and capitals are kept.
+/// Punctuation, spacing and capitals are kept; a known word's curly
+/// apostrophe becomes a straight one, as the lexicon spells it.
 pub fn fill_lexicon_gaps(text: &str, known: &HashSet<String>) -> String {
     let mut out = String::with_capacity(text.len());
     for piece in pieces(text) {
@@ -98,7 +99,8 @@ fn lookup_form(word: &str) -> String {
 fn fill_word(word: &str, known: &HashSet<String>) -> String {
     let lower = lookup_form(word);
     if known.contains(&lower) {
-        return word.to_string();
+        // Same capitals, but the straight apostrophe the engine's lexicon uses.
+        return word.replace('\u{2019}', "'");
     }
     if let Some(stem) = stems(&lower).into_iter().find(|stem| known.contains(stem)) {
         return match_case(word, &stem);
@@ -304,8 +306,17 @@ mod tests {
 
     #[test]
     fn curly_apostrophes_are_understood() {
-        assert_eq!(fill_lexicon_gaps("It\u{2019}s", &base()), "It\u{2019}s");
+        // The engine looks words up with the straight apostrophe the lexicon uses, so a
+        // known word reaches it straightened (otherwise "don't" could be dropped).
+        assert_eq!(fill_lexicon_gaps("It\u{2019}s", &base()), "It's");
         assert_eq!(fill_lexicon_gaps("Milo\u{2019}s", &base()), "Milo");
+        let mut k = base();
+        k.insert("don't".into());
+        k.insert("won't".into());
+        assert_eq!(
+            fill_lexicon_gaps("I don\u{2019}t and won\u{2019}t open it.", &k),
+            "I don't and won't open it."
+        );
     }
 
     #[test]

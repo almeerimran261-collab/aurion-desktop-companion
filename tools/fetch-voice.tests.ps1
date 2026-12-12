@@ -55,6 +55,9 @@ try {
     Assert-True (@($script:Pins.Files | Where-Object { $_.Name -like '*espeak*' }).Count -eq 0) 'no espeak file is pinned'
     $byName = @{}; foreach ($f in $script:Pins.Files) { $byName[$f.Name] = $f.Size }
     Assert-True ($byName['model.int8.onnx'] -eq 114202993 -and $byName['voices.bin'] -eq 28200960 -and $byName['tokens.txt'] -eq 687) 'file sizes match the design'
+    Assert-True ($byName['lexicon-us-en.txt'] -eq 5956885 -and $byName['lexicon-gb-en.txt'] -eq 6366635) 'lexicon sizes are pinned exactly (same values as kokoro.rs)'
+    Assert-True ($byName['LICENSE'] -eq 11358) 'LICENSE size is pinned exactly'
+    Assert-True ($script:LoadMarkerName -eq 'kokoro-loading.marker') 'the crash marker name matches the app'
 
     Write-Host 'Test-FileHash and Test-FileSize'
     $f = Join-Path $root 'sample.bin'
@@ -194,6 +197,20 @@ try {
     Assert-True ((Get-DirNames $voice) -join ',' -eq 'kokoro') 'nothing else lands in the voice folder'
     Assert-True (-not (Test-Path -LiteralPath (Join-Path $kdir 'espeak-ng-data'))) 'espeak-ng-data is never copied'
     Assert-True ([IO.File]::ReadAllText((Join-Path $kdir 'voices.bin')) -eq 'pretend voices') 'installed voices.bin is the right one'
+
+    # a successful install removes the marker left by an unfinished load, so Milo tries the voice again
+    $voiceM = New-TempDir 'voice-marker'
+    Write-Fixture (Join-Path $voiceM 'kokoro-loading.marker') 'left over'
+    $rc = Invoke-VoiceSetup -VoiceDir $voiceM -Pins $pins -Downloader $okDownloader 6>$null
+    Assert-True ($rc -eq 0) 'install with a left-over marker returns 0'
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $voiceM 'kokoro-loading.marker'))) 'a successful install removes the load marker'
+
+    # a failed install leaves the marker alone (the files did not change, so the voice stays off)
+    $voiceMf = New-TempDir 'voice-marker-fail'
+    Write-Fixture (Join-Path $voiceMf 'kokoro-loading.marker') 'left over'
+    $badHashPinsM = @{ Archive = @{ Name = $pins.Archive.Name; Url = $pins.Archive.Url; Size = $pins.Archive.Size; Sha256 = ('e' * 64) }; Files = $fixtureFiles }
+    $rc = Invoke-VoiceSetup -VoiceDir $voiceMf -Pins $badHashPinsM -Downloader $okDownloader 6>$null
+    Assert-True ($rc -eq 1 -and (Test-Path -LiteralPath (Join-Path $voiceMf 'kokoro-loading.marker'))) 'a failed install keeps the load marker'
 
     # -VerifyOnly success and no download
     $rc = Invoke-VoiceSetup -VoiceDir $voice -Pins $pins -Downloader $noDl -VerifyOnly 6>$null

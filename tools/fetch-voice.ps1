@@ -35,12 +35,17 @@ $script:Pins = @{
         @{ Name = 'model.int8.onnx'; Size = 114202993 }
         @{ Name = 'voices.bin'; Size = 28200960 }
         @{ Name = 'tokens.txt'; Size = 687 }
-        @{ Name = 'lexicon-us-en.txt'; Size = 0 }
-        @{ Name = 'lexicon-gb-en.txt'; Size = 0 }
-        @{ Name = 'LICENSE'; Size = 0 }
+        @{ Name = 'lexicon-us-en.txt'; Size = 5956885 }
+        @{ Name = 'lexicon-gb-en.txt'; Size = 6366635 }
+        @{ Name = 'LICENSE'; Size = 11358 }
     )
 }
 # =====================================================================================================
+
+# Milo writes this file in the voice folder just before it loads the natural voice and deletes it when the
+# load returns. If it is still there at start, the last load never finished (Milo was closed or crashed
+# during it), so Milo keeps the Windows voice. A successful install deletes it so the voice is tried again.
+$script:LoadMarkerName = 'kokoro-loading.marker'
 
 function Get-DefaultVoiceDir {
     # MILO_VOICE_DIR is a test/override hook for the voice FOLDER only; it cannot change pins or URLs.
@@ -294,6 +299,13 @@ function Invoke-VoiceSetup {
         foreach ($item in $plan) {
             if (-not (Test-FileSize -Path $item.Dest -ExpectedSize $item.Size)) { throw "$($item.Name) in the voice folder does not match the pinned size after install." }
             Write-Host "Installed $($item.Name)  $(Format-Size (Get-Item -LiteralPath $item.Dest).Length)"
+        }
+
+        # Fresh files: let Milo try the natural voice again even if an earlier load did not finish.
+        $marker = Join-Path $VoiceDir $script:LoadMarkerName
+        if (Test-Path -LiteralPath $marker) {
+            Remove-Item -LiteralPath $marker -Force -ErrorAction Stop
+            Write-Host "Removed $script:LoadMarkerName (Milo will try the natural voice again at its next start)."
         }
 
         Write-Host 'Voice is set up.'

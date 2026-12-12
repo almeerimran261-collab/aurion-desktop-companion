@@ -22,7 +22,7 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 use tauri_plugin_autostart::MacosLauncher;
 use voice::{kokoro_files, CancelToken, CpalRecorder, KokoroTts, SystemTts, TtsEngine, WhisperCli};
 
-use crate::natural_voice::{NaturalEngine, Speaker};
+use crate::natural_voice::{LoadMarker, NaturalEngine, Speaker};
 use crate::shortcut::{VoiceKey, VoiceKeys};
 use crate::voice_runtime::VoiceRuntime;
 
@@ -132,7 +132,13 @@ pub fn run() {
                 }
             };
             let speaker = Speaker::new(system, snapshot.settings.voice);
-            load_natural_voice_in_background(speaker.clone(), voice_dir.join("kokoro"));
+            let load_marker = Arc::new(LoadMarker::new(voice_dir.join(natural_voice::LOAD_MARKER)));
+            load_natural_voice_in_background(
+                speaker.clone(),
+                voice_dir.join("kokoro"),
+                Arc::clone(&load_marker),
+            );
+            app.manage(load_marker);
             assistant = assistant.with_speaker(Box::new(speaker.clone()));
             assistant.set_speak_replies(snapshot.settings.speak_replies);
             assistant.set_cloud_enabled(snapshot.settings.cloud_enabled);
@@ -208,6 +214,11 @@ pub fn run() {
                 // Also waits (briefly) for the recognizer to be killed and the WAV removed.
                 runtime.shutdown(QUIT_WAIT);
             }
+            // Quitting while the natural voice loads is not a crash: don't let the marker turn
+            // the voice off at the next start.
+            if let Some(marker) = app.try_state::<Arc<LoadMarker>>() {
+                marker.clear();
+            }
         }
     });
 }
@@ -226,7 +237,12 @@ fn load_apps_in_background(assistant: Arc<Assistant>) {
 
 /// Load the natural voice from `dir` on its own thread and hand it to `speaker`. Until then,
 /// and if it is missing or fails to load, the Windows voice speaks and Settings says why.
-fn load_natural_voice_in_background(speaker: Speaker, dir: std::path::PathBuf) {
+/// `marker` turns the natural voice off when an earlier load never finished.
+fn load_natural_voice_in_background(
+    speaker: Speaker,
+    dir: std::path::PathBuf,
+    marker: Arc<LoadMarker>,
+) {
     let loader = speaker.clone();
     let started = std::thread::Builder::new()
         .name("milo-natural-voice".into())
@@ -234,7 +250,7 @@ fn load_natural_voice_in_background(speaker: Speaker, dir: std::path::PathBuf) {
             // A panic in here still ends with a status that is not "Loading".
             natural_voice::load_natural(&loader, || {
                 let files = kokoro_files(&dir).map(|_| ());
-                let (engine, status) = natural_voice::pick_engine(files, || {
+                let (engine, status) = natural_voice::pick_engine(files, &marker, || {
                     KokoroTts::new(&dir, loader.voice().speaker_id())
                 });
                 if let Some(problem) = engine.is_none().then_some(&status.detail) {

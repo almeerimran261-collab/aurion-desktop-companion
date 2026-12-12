@@ -19,12 +19,15 @@ const VOICES_FILE: &str = "voices.bin";
 const TOKENS_FILE: &str = "tokens.txt";
 const LEXICON_FILES: [&str; 2] = ["lexicon-us-en.txt", "lexicon-gb-en.txt"];
 
-/// Exact sizes of the pinned model files: a truncated or damaged download is
-/// refused before the native engine ever reads it.
-const PINNED_SIZES: [(&str, u64); 3] = [
+/// Exact sizes of every file the engine reads (the same values as the pins in
+/// tools\fetch-voice.ps1): a truncated, damaged or edited file is refused
+/// before the native engine ever reads it.
+const PINNED_SIZES: [(&str, u64); 5] = [
     (MODEL_FILE, 114_202_993),
     (VOICES_FILE, 28_200_960),
     (TOKENS_FILE, 687),
+    (LEXICON_FILES[0], 5_956_885),
+    (LEXICON_FILES[1], 6_366_635),
 ];
 
 /// The speaker ids Milo offers: Heart 3, Adam 11, Emma 21.
@@ -53,7 +56,7 @@ pub struct KokoroFiles {
 }
 
 /// Finds the Kokoro files in `dir` (made absolute). The error names every
-/// missing, wrongly sized or empty file. A folder whose path has a comma is
+/// missing or wrongly sized file. A folder whose path has a comma is
 /// refused, because the engine takes the word lists as one comma-joined list.
 pub fn kokoro_files(dir: &Path) -> Result<KokoroFiles, String> {
     let dir = std::path::absolute(dir).map_err(|e| {
@@ -80,17 +83,11 @@ pub fn kokoro_files(dir: &Path) -> Result<KokoroFiles, String> {
         ));
     }
     let size = |name: &str| std::fs::metadata(dir.join(name)).map(|m| m.len()).ok();
-    let mut problems: Vec<String> = PINNED_SIZES
+    let problems: Vec<String> = PINNED_SIZES
         .iter()
         .filter(|(name, expected)| size(name) != Some(*expected))
         .map(|(name, _)| format!("{name} has the wrong size (damaged or incomplete download)"))
         .collect();
-    problems.extend(
-        LEXICON_FILES
-            .iter()
-            .filter(|name| size(name).unwrap_or(0) == 0)
-            .map(|name| format!("{name} is empty")),
-    );
     if !problems.is_empty() {
         return Err(format!(
             "The natural voice files in {} can't be used: {}. Please run tools\\fetch-voice.ps1 again.",
@@ -839,18 +836,17 @@ mod tests {
         assert!(!error.contains("lexicon-us-en.txt"), "{error}");
     }
 
-    /// Writes files of the pinned sizes (contents are zeros) and small lexicons.
+    /// Writes every file at its pinned size (contents are zeros).
     fn write_model_files(dir: &Path) {
         for (name, size) in [
             ("model.int8.onnx", 114_202_993),
             ("voices.bin", 28_200_960),
             ("tokens.txt", 687),
+            ("lexicon-us-en.txt", 5_956_885),
+            ("lexicon-gb-en.txt", 6_366_635),
         ] {
             let file = std::fs::File::create(dir.join(name)).unwrap();
             file.set_len(size).unwrap();
-        }
-        for name in ["lexicon-us-en.txt", "lexicon-gb-en.txt"] {
-            std::fs::write(dir.join(name), "open \u{2C8} O p n\n").unwrap();
         }
     }
 
@@ -882,8 +878,23 @@ mod tests {
         std::fs::write(dir.path().join("lexicon-gb-en.txt"), b"").unwrap();
         let error = kokoro_files(dir.path()).unwrap_err();
         assert!(error.contains("lexicon-gb-en.txt"), "{error}");
-        assert!(error.contains("empty"), "{error}");
+        assert!(error.contains("wrong size"), "{error}");
         assert!(!error.contains("lexicon-us-en.txt"), "{error}");
+    }
+
+    #[test]
+    fn kokoro_files_rejects_a_lexicon_of_the_wrong_size() {
+        let dir = tempfile::tempdir().unwrap();
+        write_model_files(dir.path());
+        // Not empty, but not the pinned word list either (cut short or edited).
+        std::fs::write(dir.path().join("lexicon-us-en.txt"), "open \u{2C8} O p n\n").unwrap();
+        let error = kokoro_files(dir.path()).unwrap_err();
+        assert!(error.contains("lexicon-us-en.txt"), "{error}");
+        assert!(
+            error.contains("wrong size (damaged or incomplete download)"),
+            "{error}"
+        );
+        assert!(!error.contains("lexicon-gb-en.txt"), "{error}");
     }
 
     #[test]
@@ -1153,6 +1164,22 @@ mod tests {
             still_unknown.is_empty(),
             "words the lexicon still lacks: {still_unknown:?}"
         );
+        // Report only (no assertion): negations with curly apostrophes, digits and app
+        // names. Digits are not words to `unknown_words`, so for them read the engine's
+        // own lines on stderr about words it could not find.
+        let report_only = [
+            "I don\u{2019}t know, and I won\u{2019}t guess.",
+            "I can\u{2019}t open it because it isn\u{2019}t there.",
+            "Set a timer for 5 minutes at 10:30 on 12/12/2026, and 3 apps are open.",
+            "I opened Spotify, Visual Studio Code and WhatsApp.",
+        ];
+        for phrase in report_only {
+            let filled = fill_lexicon_gaps(phrase, &known);
+            let after = crate::lexicon::unknown_words(&filled, &known);
+            eprintln!("report only: {phrase:?} -> {filled:?} (words still missing {after:?})");
+            let (samples, rate) = synth.synthesize(&filled, 3, &go).unwrap();
+            eprintln!("  {:.2} s of audio", samples.len() as f64 / f64::from(rate));
+        }
         let text = fill_lexicon_gaps("I opened your notes and saved the file for you.", &known);
         for speaker in [3, 11, 21] {
             let started = Instant::now();

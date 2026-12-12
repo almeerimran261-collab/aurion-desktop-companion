@@ -65,8 +65,10 @@ Milo can speak with Kokoro, a small voice model that runs on your own computer. 
 1. Downloads one archive over HTTPS into a temporary folder: `kokoro-int8-multi-lang-v1_0.tar.bz2` from the sherpa-onnx releases (132,353,410 bytes, about 132 MB).
 2. Checks its size and SHA-256 fingerprint against values written in the script. If either differs, it deletes the download, stops with an error, and installs nothing.
 3. Lists the archive with Windows' built-in `tar.exe` and refuses the whole archive if any entry name is absolute, contains `..` or contains a drive colon.
-4. Extracts only six files by name and checks each one's size: `model.int8.onnx` (114,202,993 bytes), `voices.bin` (28,200,960 bytes), `tokens.txt` (687 bytes), `lexicon-us-en.txt`, `lexicon-gb-en.txt` and `LICENSE` (the last three just must not be empty). It installs them into `%APPDATA%\dev.milo.desktop\voice\kokoro\`.
-5. Deletes the temporary folder and prints `Voice is set up.`
+4. Extracts only six files by name and checks each one's size: `model.int8.onnx` (114,202,993 bytes), `voices.bin` (28,200,960 bytes), `tokens.txt` (687 bytes), `lexicon-us-en.txt` (5,956,885 bytes), `lexicon-gb-en.txt` (6,366,635 bytes) and `LICENSE` (11,358 bytes). It installs them into `%APPDATA%\dev.milo.desktop\voice\kokoro\`.
+5. Deletes `%APPDATA%\dev.milo.desktop\voice\kokoro-loading.marker` if it is there (see below), deletes the temporary folder and prints `Voice is set up.`
+
+If Milo was closed or crashed while it was loading the natural voice, it leaves `kokoro-loading.marker` in the voice folder and keeps the Windows voice at its next start, so a damaged install cannot stop Milo from starting. Settings then says so. Running this script again (successfully) deletes the marker; deleting the file by hand also lets Milo try the natural voice again.
 
 The install is all or nothing: files already there are set aside first, and if anything fails they are all put back and any new file is removed. It looks for `tar.exe` before downloading, so a missing one stops it at once. It never runs anything it downloaded. The archive also holds an `espeak-ng-data` folder (GPL-3.0); it is never extracted or copied, and Milo does not use it.
 
@@ -84,7 +86,7 @@ Options:
 
 ### Updating to a newer version
 
-Edit the one marked block at the top of `fetch-voice.ps1` (URL, size, SHA-256, file sizes). As with `fetch-whisper.ps1`, none of these can come from parameters or environment variables. (The only environment variable the script reads is `MILO_VOICE_DIR`, which chooses the voice folder; the files go in its `kokoro` subfolder.)
+Edit the one marked block at the top of `fetch-voice.ps1` (URL, size, SHA-256, file sizes), and the matching sizes in `PINNED_SIZES` in `crates/voice/src/kokoro.rs` (Milo refuses files of any other size). As with `fetch-whisper.ps1`, none of these can come from parameters or environment variables. (The only environment variable the script reads is `MILO_VOICE_DIR`, which chooses the voice folder; the files go in its `kokoro` subfolder.)
 
 ### Self-test
 

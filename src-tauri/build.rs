@@ -31,6 +31,7 @@ fn main() {
             "delete_api_key",
             "get_voice_status",
             "preview_voice",
+            "get_visualizer_view",
         ]));
     if let Err(error) = tauri_build::try_build(attributes) {
         panic!("tauri build failed: {error:#}");

@@ -293,6 +293,14 @@ pub async fn open_settings(app: AppHandle) {
     open_settings_window(&app);
 }
 
+/// The view the visualizer window was last asked to show (it asks once it has loaded).
+#[tauri::command]
+pub fn get_visualizer_view(
+    requested: State<'_, crate::visualizer::Requested>,
+) -> contracts::VisualizerView {
+    requested.get()
+}
+
 /// Hide the window to the tray (used by Escape when nothing is running).
 #[tauri::command]
 pub fn hide_window(app: tauri::AppHandle) {

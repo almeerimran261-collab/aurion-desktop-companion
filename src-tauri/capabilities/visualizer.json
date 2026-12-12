@@ -1,0 +1,11 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "visualizer",
+  "description": "Permissions for the visualizer window. It only learns which view to show; it runs no commands and changes no settings. Its title bar closes it, which needs no permission.",
+  "windows": ["visualizer"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-get-visualizer-view"
+  ]
+}

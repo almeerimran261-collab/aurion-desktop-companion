@@ -5,6 +5,7 @@ mod migrate;
 pub mod natural_voice;
 pub mod shortcut;
 mod tray;
+pub mod visualizer;
 pub mod voice_runtime;
 pub mod window;
 
@@ -44,6 +45,7 @@ pub fn run() {
             Some(vec![autostart::HIDDEN_FLAG]),
         ))
         .manage(shortcut::ActiveShortcut::default())
+        .manage(visualizer::Requested::default())
         // Keep in step with the command list in build.rs: each window may call only the
         // commands its capability file allows.
         .invoke_handler(tauri::generate_handler![
@@ -60,7 +62,8 @@ pub fn run() {
             commands::set_api_key,
             commands::delete_api_key,
             commands::get_voice_status,
-            commands::preview_voice
+            commands::preview_voice,
+            commands::get_visualizer_view
         ])
         .setup(|app| {
             tray::setup(app)?;
@@ -107,9 +110,13 @@ pub fn run() {
             // One store, so the provider reads what the key commands save.
             let secrets = Arc::new(CredentialStore);
             let window_handle = app.handle().clone();
+            let visualizer_handle = app.handle().clone();
             let mut assistant = Assistant::new(
                 settings::build_config(&snapshot.settings),
-                Box::new(WindowsAdapter),
+                Box::new(visualizer::AppAdapter::new(WindowsAdapter, move |view| {
+                    visualizer::open(&visualizer_handle, view);
+                    Ok(())
+                })),
                 AuditLog::new(audit_path),
                 Box::new(move |event| {
                     expire_question_later(&handle, &event);
@@ -367,6 +374,8 @@ mod tests {
     const ISLAND_CAPABILITY: &str = include_str!("../capabilities/default.json");
     /// The settings window's capability.
     const SETTINGS_CAPABILITY: &str = include_str!("../capabilities/settings.json");
+    /// The visualizer window's capability.
+    const VISUALIZER_CAPABILITY: &str = include_str!("../capabilities/visualizer.json");
     /// This file, to read the commands registered in `generate_handler!`.
     const LIB_SOURCE: &str = include_str!("lib.rs");
     /// The build script, to read the commands listed in the app manifest.
@@ -423,11 +432,8 @@ mod tests {
     fn manifest_lists_every_registered_command() {
         let registered = registered_commands(LIB_SOURCE);
         assert!(!registered.is_empty(), "found no registered commands");
-        for voice_command in ["get_voice_status", "preview_voice"] {
-            assert!(
-                registered.contains(voice_command),
-                "{voice_command} is not registered"
-            );
+        for command in ["get_voice_status", "preview_voice", "get_visualizer_view"] {
+            assert!(registered.contains(command), "{command} is not registered");
         }
         // A command missing from the manifest list needs no permission, so every window could
         // call it. A name only in the manifest is dead. Both sides must match exactly.
@@ -479,6 +485,30 @@ mod tests {
                 "allow-preview-voice",
             ])
         );
+    }
+
+    #[test]
+    fn the_visualizer_window_gets_exactly_its_permissions() {
+        let visualizer = json(VISUALIZER_CAPABILITY);
+        assert_eq!(strings(&visualizer, "windows"), set(&["visualizer"]));
+        assert_eq!(
+            strings(&visualizer, "permissions"),
+            set(&[
+                // It learns its view by listening for one event. Not core:default or
+                // core:event:default: it has no reason to emit events to other windows.
+                "core:event:allow-listen",
+                "core:event:allow-unlisten",
+                "allow-get-visualizer-view",
+            ])
+        );
+    }
+
+    #[test]
+    fn only_the_visualizer_window_may_read_its_view() {
+        for capability in [ISLAND_CAPABILITY, SETTINGS_CAPABILITY] {
+            let permissions = strings(&json(capability), "permissions");
+            assert!(!permissions.contains("allow-get-visualizer-view"));
+        }
     }
 
     #[test]

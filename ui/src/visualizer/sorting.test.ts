@@ -70,3 +70,31 @@ describe("step details", () => {
     expect(sortSteps("bubble", [1, 2, 3, 4]).filter((s) => s.kind === "compare")).toHaveLength(3);
   });
 });
+
+describe("full traces on [3, 2, 1]", () => {
+  const trace = (method: SortMethod) => sortSteps(method, [3, 2, 1]).map((s) => [s.kind, s.active]);
+
+  it("selection sort", () => {
+    expect(trace("selection")).toEqual([
+      ["start", []],
+      ["compare", [0, 1]],
+      ["compare", [1, 2]],
+      ["swap", [0, 2]],
+      ["compare", [1, 2]],
+      ["done", []],
+    ]);
+  });
+
+  it("insertion sort", () => {
+    expect(trace("insertion")).toEqual([
+      ["start", []],
+      ["compare", [0, 1]],
+      ["swap", [0, 1]],
+      ["compare", [1, 2]],
+      ["swap", [1, 2]],
+      ["compare", [0, 1]],
+      ["swap", [0, 1]],
+      ["done", []],
+    ]);
+  });
+});

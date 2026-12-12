@@ -27,7 +27,7 @@ describe("results", () => {
     expect(last(steps).detached).toBeNull();
     expect(new Set(result.map((n) => n.id)).size).toBe(result.length);
     expect(values(nodes)).toEqual([10, 20, 30]);
-    expect(listSteps(nodes, op)).toEqual({ steps, result });
+    expect(listSteps(nodes, op)).toMatchObject({ steps, result });
   });
 
   it("works on an empty list", () => {
@@ -101,5 +101,69 @@ describe("requests that change nothing", () => {
     expect(steps).toHaveLength(1);
     expect(steps[0]).toMatchObject({ nodes: input, detached: null, current: null });
     expect(steps[0].message).toMatch(/\.$/);
+  });
+});
+
+describe("sentences", () => {
+  const trace = (op: ListOp) => listSteps(nodes, op).steps.map((s) => [s.current, s.message]);
+
+  it("walks to the node before the new one in insertAt", () => {
+    expect(trace({ op: "insertAt", position: 2, value: 5 })).toEqual([
+      [null, "Make a new node with value 5."],
+      [1, "Position 0 holds 10. Move to the next node."],
+      [2, "Position 1 holds 20. The new node goes after it."],
+      [4, "Point the new node to the next node. Then point the node before it to the new node."],
+    ]);
+  });
+
+  it("walks to the last node in insertEnd", () => {
+    expect(trace({ op: "insertEnd", value: 5 })).toEqual([
+      [null, "Make a new node with value 5."],
+      [1, "Position 0 holds 10. Move to the next node."],
+      [2, "Position 1 holds 20. Move to the next node."],
+      [3, "Position 2 holds 30. The new node goes after it."],
+      [4, "Point the last node to the new node."],
+    ]);
+  });
+
+  it("says how a node is linked at the front", () => {
+    expect(last(trace({ op: "insertFront", value: 5 }))[1]).toBe(
+      "Point the new node to the old head. The new node is now the head.",
+    );
+  });
+
+  const unlinked = (list: ListNode[], position: number) =>
+    listSteps(list, { op: "deleteAt", position }).steps.find((s) => s.detached !== null)?.message;
+
+  it.each([
+    [0, "Move the head to the next node. The old head is no longer linked."],
+    [1, "Point the node before it past this node."],
+    [2, "Cut the link to this node. The node before it is now the last node."],
+  ])("says how position %i is unlinked", (position, message) => {
+    expect(unlinked(nodes, position)).toBe(message);
+  });
+
+  it("says the list is empty after deleting the only node", () => {
+    expect(unlinked([{ id: 1, value: 10 }], 0)).toBe("Remove the only node. The list is now empty.");
+  });
+});
+
+describe("ids across operations", () => {
+  it("does not reuse the id of a deleted node", () => {
+    const added = listSteps(nodes, { op: "insertEnd", value: 40 });
+    expect(added.nextId).toBe(5);
+    const deleted = listSteps(added.result, { op: "deleteAt", position: 3 }, added.nextId);
+    expect(deleted.nextId).toBe(5);
+    const again = listSteps(deleted.result, { op: "insertEnd", value: 50 }, deleted.nextId);
+    expect(last(again.result)).toEqual({ id: 5, value: 50 });
+    expect(again.nextId).toBe(6);
+  });
+
+  it("never gives an id that is already in the list", () => {
+    expect(last(listSteps(nodes, { op: "insertEnd", value: 40 }, 1).result).id).toBe(4);
+  });
+
+  it("keeps the next id when nothing changes", () => {
+    expect(listSteps(nodes, { op: "deleteAt", position: 9 }, 8).nextId).toBe(8);
   });
 });

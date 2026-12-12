@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use actions::{execute, OsAdapter};
-use contracts::{Action, ActionResult};
+use contracts::{Action, ActionResult, VisualizerView};
 
 #[derive(Debug, PartialEq, Eq)]
 enum Call {
@@ -12,6 +12,7 @@ enum Call {
     OpenUrl(String),
     LaunchInstalled(String),
     OpenThisPc,
+    ShowVisualizer(VisualizerView),
 }
 
 #[derive(Default)]
@@ -52,6 +53,92 @@ impl OsAdapter for MockOs {
     }
     fn open_this_pc(&self) -> io::Result<()> {
         self.record(Call::OpenThisPc)
+    }
+    fn show_visualizer(&self, view: VisualizerView) -> io::Result<()> {
+        self.record(Call::ShowVisualizer(view))
+    }
+}
+
+/// Implements only the required methods, so `show_visualizer` is the trait's default.
+struct OldOs;
+
+impl OsAdapter for OldOs {
+    fn launch(&self, _: &Path) -> io::Result<()> {
+        Ok(())
+    }
+    fn open_path(&self, _: &Path) -> io::Result<()> {
+        Ok(())
+    }
+    fn open_url(&self, _: &str) -> io::Result<()> {
+        Ok(())
+    }
+    fn launch_installed(&self, _: &str) -> io::Result<()> {
+        Ok(())
+    }
+    fn open_this_pc(&self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn each_visualizer_view_is_shown_once_through_the_adapter() {
+    for (view, message) in [
+        (VisualizerView::Bubble, "Showing bubble sort"),
+        (VisualizerView::Selection, "Showing selection sort"),
+        (VisualizerView::Insertion, "Showing insertion sort"),
+        (VisualizerView::LinkedList, "Showing the linked list"),
+    ] {
+        let os = MockOs::default();
+
+        let result = execute(&Action::ShowVisualizer { view }, &os);
+
+        assert_eq!(
+            result,
+            ActionResult::Ok {
+                message: message.into()
+            }
+        );
+        assert_eq!(*os.calls.lock().unwrap(), vec![Call::ShowVisualizer(view)]);
+    }
+}
+
+#[test]
+fn a_visualizer_that_fails_to_open_is_reported_honestly() {
+    let os = MockOs::failing(io::ErrorKind::PermissionDenied);
+
+    let result = execute(
+        &Action::ShowVisualizer {
+            view: VisualizerView::Insertion,
+        },
+        &os,
+    );
+
+    assert_eq!(
+        result,
+        ActionResult::Failed {
+            reason: "Couldn't show insertion sort: permission denied".into()
+        }
+    );
+    assert_eq!(
+        *os.calls.lock().unwrap(),
+        vec![Call::ShowVisualizer(VisualizerView::Insertion)]
+    );
+}
+
+#[test]
+fn an_adapter_without_a_visualizer_fails_instead_of_claiming_success() {
+    let result = execute(
+        &Action::ShowVisualizer {
+            view: VisualizerView::Bubble,
+        },
+        &OldOs,
+    );
+
+    match result {
+        ActionResult::Failed { reason } => {
+            assert!(reason.starts_with("Couldn't show bubble sort:"), "{reason}")
+        }
+        other => panic!("expected Failed, got {other:?}"),
     }
 }
 

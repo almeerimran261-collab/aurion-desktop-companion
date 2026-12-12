@@ -251,6 +251,12 @@ fn everything_that_is_not_an_installed_app_runs_at_once() {
             url: "https://example.com/setup".into(),
         },
         Action::OpenThisPc,
+        Action::ShowVisualizer {
+            view: contracts::VisualizerView::Bubble,
+        },
+        Action::ShowVisualizer {
+            view: contracts::VisualizerView::LinkedList,
+        },
     ] {
         assert!(!needs_confirmation(&action), "{action:?}");
     }

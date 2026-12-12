@@ -57,6 +57,8 @@ pub fn validate(intent: &Intent, cfg: &SafetyConfig) -> Result<Action, SafetyErr
         Intent::OpenFile { path } => resolve_file(path),
         // A fixed view: nothing from the request goes into it.
         Intent::OpenThisPc => Ok(Action::OpenThisPc),
+        // Milo's own window on one of a closed set of views.
+        Intent::ShowVisualizer { view } => Ok(Action::ShowVisualizer { view: *view }),
         Intent::Cancel | Intent::Unknown { .. } => Err(SafetyError::Unsupported),
     }
 }

@@ -199,3 +199,111 @@ button:disabled { cursor: default; opacity: 0.5; }
 @media (prefers-reduced-motion: reduce) {
   .island-root { transition: none; }
 }
+
+.visualizer {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  /* Exactly the window: only the stage gives way (and scrolls), so the step sentence and
+     the controls stay in view at 640x480, with the inputs wrapped and an error shown. */
+  height: 100vh;
+  /* Scrolls only if even the smallest stage does not fit. */
+  overflow: auto;
+  padding: 16px;
+}
+.visualizer > * { flex: none; }
+.tabs,
+.inputs,
+.player-controls { display: flex; flex-wrap: wrap; gap: 8px; }
+.tabs button[aria-pressed="true"] {
+  border: 2px solid var(--accent);
+  font-weight: 600;
+  text-decoration: underline;
+}
+.inputs { align-items: end; }
+.inputs label { display: grid; gap: 4px; font-size: 0.8rem; color: var(--muted); }
+.inputs input,
+.inputs select { color: var(--fg); font-size: 1rem; }
+.inputs input[inputmode="numeric"] { width: 6em; }
+.inputs .inputs-wide { flex: 1; min-width: 200px; }
+.visualizer > .player { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
+.player > * { flex: none; }
+.player > .stage { flex: 1 1 0; min-height: 80px; overflow: auto; display: flex; flex-direction: column; }
+.step-message { margin: 0; min-height: 2.8em; font-size: 1.1rem; }
+.player-controls { align-items: center; }
+.player-controls label { display: flex; align-items: center; gap: 6px; }
+.step-count { margin-left: auto; color: var(--muted); }
+
+.bars {
+  flex: 1;
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bar {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+.bar-value { font-weight: 600; font-size: 0.85rem; }
+.bar-track { flex: 1; width: 100%; display: flex; align-items: flex-end; }
+.bar-fill {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 2px;
+  border-radius: 4px 4px 0 0;
+  background: var(--muted);
+  transition: height 200ms ease;
+}
+.bar-mark { height: 4.5em; font-size: 0.75rem; font-weight: 600; }
+.bars-crowded .bar-mark { writing-mode: vertical-rl; }
+.bar-compare .bar-fill { background: var(--accent); outline: 3px dashed var(--fg); }
+.bar-swap .bar-fill { background: var(--bad); outline: 3px solid var(--fg); }
+.bar-sorted .bar-fill { background: var(--ok); }
+
+.list-view { display: grid; gap: 24px; align-content: center; flex: 1; }
+.list-chain {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.node { display: grid; justify-items: start; gap: 4px; padding-right: 28px; }
+/* The arrow to the next node (or to null). */
+.node .node-box::after {
+  content: "\2192";
+  position: absolute;
+  left: 100%;
+  padding-left: 6px;
+}
+.node-box {
+  position: relative;
+  box-sizing: border-box;
+  min-width: 56px;
+  padding: 10px;
+  border: 2px solid var(--muted);
+  border-radius: 8px;
+  text-align: center;
+  font-weight: 600;
+}
+/* Same box size as the other nodes (no jump): the border changes colour, an outline thickens it. */
+.node-current .node-box { border-color: var(--accent); outline: 2px solid var(--accent); }
+.node-tag,
+.node-mark { font-size: 0.75rem; color: var(--muted); }
+.node-mark { min-height: 1.4em; font-weight: 600; color: var(--fg); }
+.node-null { color: var(--muted); }
+.node-detached { display: flex; align-items: center; gap: 12px; margin: 0; font-weight: 600; }
+.node-detached .node-box { border-style: dashed; border-color: var(--accent); }
+@media (prefers-reduced-motion: reduce) {
+  .bar-fill { transition: none; }
+}

@@ -774,6 +774,12 @@ impl Shown {
                 detail: "This PC".into(),
                 name: "This PC".into(),
             },
+            // Never needs a Yes and no reply can become one; kept so every action has a form.
+            Action::ShowVisualizer { .. } => Self {
+                question: "Open the visualizer?",
+                detail: "Milo Visualizer".into(),
+                name: "the visualizer".into(),
+            },
             // Only system tools and installers are asked about: the listed name, and the
             // program it starts when that is known.
             Action::LaunchInstalled { name, target, .. } => Self {

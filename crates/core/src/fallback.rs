@@ -40,6 +40,8 @@ pub fn needs_model(intent: &Intent, cfg: &SafetyConfig) -> Option<String> {
         Intent::OpenFolder { .. }
         | Intent::OpenFile { .. }
         | Intent::OpenThisPc
+        // Built in and always valid: nothing about it is ever sent.
+        | Intent::ShowVisualizer { .. }
         | Intent::Cancel => None,
     };
     reason.map(|err| err.to_string())
@@ -180,6 +182,9 @@ mod tests {
             "go to intranet",
             "open file report",
             "open file report.pdf",
+            // Only contains the visualizer's words.
+            "show me the linked list file",
+            "show me sorting algorithms",
         ];
         for sentence in cases {
             assert!(asked(sentence).is_some(), "{sentence}");
@@ -208,6 +213,10 @@ mod tests {
             "open my computer",
             // Whether or not there is a Q drive, the answer is local.
             "open q drive",
+            "open the visualizer",
+            "show me sorting",
+            "show insertion sort",
+            "show me a linked list",
         ];
         for sentence in cases {
             assert_eq!(asked(sentence), None, "{sentence}");
@@ -503,6 +512,40 @@ mod tests {
                 suggest(kind, r"Documents\..\x"),
                 Err("That isn't a safe path inside Documents.".to_string())
             );
+        }
+    }
+
+    #[test]
+    fn no_reply_can_become_a_visualizer_request() {
+        // Exhaustive, so a new kind has to be looked at here.
+        let kinds = [
+            ReplyKind::OpenApp,
+            ReplyKind::OpenSite,
+            ReplyKind::OpenFolder,
+            ReplyKind::OpenFile,
+            ReplyKind::Answer,
+        ];
+        for kind in kinds {
+            match kind {
+                ReplyKind::OpenApp
+                | ReplyKind::OpenSite
+                | ReplyKind::OpenFolder
+                | ReplyKind::OpenFile
+                | ReplyKind::Answer => {}
+            }
+            for value in [
+                "visualizer",
+                "open visualizer",
+                "show me bubble sort",
+                "linked list",
+                r"Documents\visualizer",
+            ] {
+                let intent = suggest(kind, value);
+                assert!(
+                    !matches!(intent, Ok(Intent::ShowVisualizer { .. })),
+                    "{kind:?} {value:?} -> {intent:?}"
+                );
+            }
         }
     }
 

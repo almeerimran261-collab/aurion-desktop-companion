@@ -5,6 +5,7 @@ import type { SettingsSnapshot } from "./generated/SettingsSnapshot";
 import type { UserSettings } from "./generated/UserSettings";
 import type { VoiceStatus } from "./generated/VoiceStatus";
 import type { AssistantEvent } from "./generated/AssistantEvent";
+import type { VisualizerView } from "./generated/VisualizerView";
 
 /** Must match `EVENT_NAME` in src-tauri. */
 export const EVENT_NAME = "assistant://event";
@@ -92,4 +93,17 @@ export function getVoiceStatus(): Promise<VoiceStatus> {
 /** Speak a short sentence with the saved voice. Settings window only. */
 export function previewVoice(): Promise<void> {
   return invoke<void>("preview_voice");
+}
+
+/** Must match the visualizer view event in src-tauri/src/visualizer.rs. */
+export const VISUALIZER_VIEW_EVENT = "milo://visualizer-view";
+
+/** What the visualizer window was asked to show. Visualizer window only. */
+export function getVisualizerView(): Promise<VisualizerView> {
+  return invoke<VisualizerView>("get_visualizer_view");
+}
+
+/** Called each time a view is asked for again. Resolves to an unsubscribe function. */
+export function onVisualizerView(callback: (view: VisualizerView) => void): Promise<() => void> {
+  return listen<VisualizerView>(VISUALIZER_VIEW_EVENT, (e) => callback(e.payload));
 }

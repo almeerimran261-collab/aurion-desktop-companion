@@ -1,4 +1,4 @@
-use contracts::Intent;
+use contracts::{Intent, VisualizerView};
 use router::parse;
 
 fn app(name: &str) -> Intent {
@@ -151,6 +151,53 @@ fn this_pc_phrases() {
 fn other_words_are_not_drives() {
     for text in ["open google drive", "open onedrive", "open ab drive"] {
         assert!(!matches!(parse(text), Intent::OpenFolder { .. }), "{text}");
+    }
+}
+
+fn visualizer(view: VisualizerView) -> Intent {
+    Intent::ShowVisualizer { view }
+}
+
+#[test]
+fn visualizer_phrases_choose_a_view() {
+    let cases = [
+        ("open visualizer", VisualizerView::Bubble),
+        ("open the visualizer", VisualizerView::Bubble),
+        ("Open The Visualizer.", VisualizerView::Bubble),
+        ("open   visualizer!", VisualizerView::Bubble),
+        ("show sorting", VisualizerView::Bubble),
+        ("show me sorting?", VisualizerView::Bubble),
+        ("SHOW ME SORTING", VisualizerView::Bubble),
+        ("show bubble sort", VisualizerView::Bubble),
+        ("show me bubble sort.", VisualizerView::Bubble),
+        ("show selection sort", VisualizerView::Selection),
+        ("Show me Selection Sort!", VisualizerView::Selection),
+        ("show insertion sort", VisualizerView::Insertion),
+        ("show me insertion sort", VisualizerView::Insertion),
+        ("show linked list", VisualizerView::LinkedList),
+        ("show me linked list", VisualizerView::LinkedList),
+        ("show me a linked list.", VisualizerView::LinkedList),
+        ("Show a Linked List", VisualizerView::LinkedList),
+    ];
+    for (text, view) in cases {
+        assert_eq!(parse(text), visualizer(view), "{text}");
+    }
+}
+
+#[test]
+fn sentences_that_only_contain_visualizer_words_keep_their_meaning() {
+    assert_eq!(parse("open sorting office"), app("sorting office"));
+    assert_eq!(parse("open sorting"), app("sorting"));
+    assert_eq!(parse("open visualizer pro"), app("visualizer pro"));
+    for text in [
+        "show me the linked list file",
+        "show me sorting algorithms",
+        "show bubble sort code",
+        "please show sorting",
+        "show me merge sort",
+        "show",
+    ] {
+        assert!(matches!(parse(text), Intent::Unknown { .. }), "{text}");
     }
 }
 

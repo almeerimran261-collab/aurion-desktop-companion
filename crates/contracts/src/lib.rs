@@ -32,8 +32,22 @@ pub enum Intent {
     OpenFile { path: String },
     OpenSite { target: String },
     OpenThisPc,
+    ShowVisualizer { view: VisualizerView },
     Cancel,
     Unknown { raw: String },
+}
+
+/// What the visualizer window shows. A closed set, never free text. `Intent::ShowVisualizer`
+/// is only produced by the built-in rules, never by the cloud model.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum VisualizerView {
+    #[default]
+    Bubble,
+    Selection,
+    Insertion,
+    LinkedList,
 }
 
 /// A validated operation that is safe to execute. Produced only by the safety layer.
@@ -61,6 +75,10 @@ pub enum Action {
         target: Option<PathBuf>,
         /// Whether the entry passes its own arguments to `target`.
         has_arguments: bool,
+    },
+    /// Open (or bring to the front) Milo's own visualizer window on `view`.
+    ShowVisualizer {
+        view: VisualizerView,
     },
 }
 

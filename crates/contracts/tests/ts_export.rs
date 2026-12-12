@@ -2,7 +2,7 @@ use std::path::Path;
 
 use contracts::{
     Action, ActionResult, AppEntry, AssistantEvent, AssistantState, Confirmation, Intent,
-    SettingsSnapshot, SiteEntry, UserSettings,
+    SettingsSnapshot, SiteEntry, UserSettings, VisualizerView,
 };
 use ts_rs::TS;
 
@@ -18,6 +18,7 @@ fn ts_files_are_generated() {
     SiteEntry::export_all().expect("export SiteEntry");
     UserSettings::export_all().expect("export UserSettings");
     SettingsSnapshot::export_all().expect("export SettingsSnapshot");
+    VisualizerView::export_all().expect("export VisualizerView");
 
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ui/src/generated");
     for name in [
@@ -31,6 +32,7 @@ fn ts_files_are_generated() {
         "SiteEntry.ts",
         "UserSettings.ts",
         "SettingsSnapshot.ts",
+        "VisualizerView.ts",
     ] {
         assert!(dir.join(name).exists(), "{name} was not generated");
     }

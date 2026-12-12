@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use actions::OsAdapter;
-use contracts::{ActionResult, AssistantEvent, AssistantState};
+use contracts::{ActionResult, AssistantEvent, AssistantState, VisualizerView};
 use milo_core::Assistant;
 use safety::{AuditLog, SafetyConfig};
 
@@ -39,6 +39,9 @@ impl OsAdapter for MockOs {
     }
     fn open_this_pc(&self) -> io::Result<()> {
         self.record("open_this_pc".to_string())
+    }
+    fn show_visualizer(&self, view: VisualizerView) -> io::Result<()> {
+        self.record(format!("show_visualizer {view:?}"))
     }
 }
 
@@ -294,6 +297,59 @@ fn every_command_is_audited() {
     assert_eq!(lines.len(), 2);
     assert_eq!(lines[0]["outcome"]["type"], "Ok");
     assert_eq!(lines[1]["outcome"]["type"], "Failed");
+}
+
+#[test]
+fn a_visualizer_request_shows_its_view_at_once_and_is_audited() {
+    let os = MockOs::default();
+    let f = fixture(os.clone());
+
+    let result = f.assistant.submit("Show me selection sort.");
+
+    assert_eq!(
+        result,
+        ActionResult::Ok {
+            message: "Showing selection sort".into()
+        }
+    );
+    assert_eq!(*os.calls.lock().unwrap(), vec!["show_visualizer Selection"]);
+    assert_eq!(f.assistant.state(), AssistantState::Idle);
+    assert!(!f
+        .events
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|event| matches!(event, AssistantEvent::ConfirmRequested { .. })));
+    let lines = audit_lines(&f.audit_path);
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0]["intent"]["type"], "ShowVisualizer");
+    assert_eq!(lines[0]["intent"]["view"], "selection");
+    assert_eq!(lines[0]["outcome"]["type"], "Ok");
+    assert_eq!(lines[0]["outcome"]["message"], "Showing selection sort");
+}
+
+#[test]
+fn a_visualizer_that_cannot_open_is_a_failure() {
+    let os = MockOs {
+        fail: true,
+        ..MockOs::default()
+    };
+    let f = fixture(os.clone());
+
+    let result = f.assistant.submit("open the visualizer");
+
+    assert_eq!(
+        result,
+        ActionResult::Failed {
+            reason: "Couldn't show bubble sort: not found".into()
+        }
+    );
+    assert_eq!(*os.calls.lock().unwrap(), vec!["show_visualizer Bubble"]);
+    assert_eq!(f.assistant.state(), AssistantState::Error);
+    let lines = audit_lines(&f.audit_path);
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0]["intent"]["type"], "ShowVisualizer");
+    assert_eq!(lines[0]["outcome"]["type"], "Failed");
 }
 
 #[test]

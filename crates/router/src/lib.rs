@@ -8,7 +8,7 @@
 //! typed: paths keep their spacing and URLs keep their case. Only app names, which are
 //! looked up case-insensitively, are normalised.
 
-use contracts::Intent;
+use contracts::{Intent, VisualizerView};
 
 const UNKNOWN_RAW_MAX_CHARS: usize = 200;
 
@@ -30,6 +30,9 @@ fn parse_trimmed(s: &str) -> Option<Intent> {
     }
 
     // Before the generic verbs, which would take these as an app or a folder name.
+    if let Some(view) = parse_visualizer(&collapsed) {
+        return Some(Intent::ShowVisualizer { view });
+    }
     if let Some(place) = parse_place(&collapsed) {
         return Some(place);
     }
@@ -101,6 +104,29 @@ fn parse_place(collapsed: &str) -> Option<Intent> {
         }),
         _ => None,
     }
+}
+
+/// "Open the visualizer", "show me sorting", "show bubble sort", "show me a linked list".
+/// Only these whole sentences: "open sorting office" stays an app and "show me the linked
+/// list file" stays unknown. Trailing `.`, `!` and `?` are ignored, as in [`parse_place`].
+fn parse_visualizer(collapsed: &str) -> Option<VisualizerView> {
+    let lower = collapsed.to_ascii_lowercase();
+    let said = lower.trim_end_matches(['.', '!', '?']).trim_end();
+    if matches!(
+        said,
+        "open visualizer" | "open the visualizer" | "open visualiser" | "open the visualiser"
+    ) {
+        return Some(VisualizerView::Bubble);
+    }
+    let rest = strip_words(said, &["show"])?;
+    let rest = strip_words(rest, &["me"]).unwrap_or(rest);
+    Some(match rest {
+        "sorting" | "bubble sort" => VisualizerView::Bubble,
+        "selection sort" => VisualizerView::Selection,
+        "insertion sort" => VisualizerView::Insertion,
+        "linked list" | "a linked list" => VisualizerView::LinkedList,
+        _ => return None,
+    })
 }
 
 /// A bare host such as `github.com`: has a dot, no spaces, no path separators before the

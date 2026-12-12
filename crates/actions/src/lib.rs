@@ -6,7 +6,7 @@ mod windows;
 
 use std::io;
 
-use contracts::{Action, ActionResult};
+use contracts::{Action, ActionResult, VisualizerView};
 
 pub use adapter::OsAdapter;
 pub use installed::installed_apps;
@@ -37,6 +37,17 @@ pub fn execute(action: &Action, os: &dyn OsAdapter) -> ActionResult {
             name.clone(),
             format!("Launched {name}"),
         ),
+        Action::ShowVisualizer { view } => {
+            let name = view_name(*view);
+            return match os.show_visualizer(*view) {
+                Ok(()) => ActionResult::Ok {
+                    message: format!("Showing {name}"),
+                },
+                Err(err) => ActionResult::Failed {
+                    reason: format!("Couldn't show {name}: {}", describe(&err)),
+                },
+            };
+        }
     };
 
     match outcome {
@@ -46,6 +57,16 @@ pub fn execute(action: &Action, os: &dyn OsAdapter) -> ActionResult {
         Err(err) => ActionResult::Failed {
             reason: format!("Couldn't open {target}: {}", describe(&err)),
         },
+    }
+}
+
+/// How a view is named in replies, written and spoken.
+fn view_name(view: VisualizerView) -> &'static str {
+    match view {
+        VisualizerView::Bubble => "bubble sort",
+        VisualizerView::Selection => "selection sort",
+        VisualizerView::Insertion => "insertion sort",
+        VisualizerView::LinkedList => "the linked list",
     }
 }
 

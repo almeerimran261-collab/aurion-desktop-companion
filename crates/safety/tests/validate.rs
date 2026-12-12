@@ -251,6 +251,22 @@ fn this_pc_needs_no_path() {
 }
 
 #[test]
+fn a_visualizer_request_becomes_the_same_view() {
+    use contracts::VisualizerView;
+    for view in [
+        VisualizerView::Bubble,
+        VisualizerView::Selection,
+        VisualizerView::Insertion,
+        VisualizerView::LinkedList,
+    ] {
+        assert_eq!(
+            validate(&Intent::ShowVisualizer { view }, &SafetyConfig::default()),
+            Ok(Action::ShowVisualizer { view })
+        );
+    }
+}
+
+#[test]
 fn the_system_drive_root_is_a_folder() {
     let path = format!("{}\\", std::env::var("SystemDrive").unwrap());
     assert!(matches!(

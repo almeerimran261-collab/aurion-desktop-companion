@@ -34,6 +34,37 @@ fn enums_serialize_with_a_type_tag() {
 }
 
 #[test]
+fn visualizer_views_are_camel_case_and_default_to_bubble() {
+    use contracts::{Action, VisualizerView};
+    assert_eq!(VisualizerView::default(), VisualizerView::Bubble);
+    for (view, name) in [
+        (VisualizerView::Bubble, "\"bubble\""),
+        (VisualizerView::Selection, "\"selection\""),
+        (VisualizerView::Insertion, "\"insertion\""),
+        (VisualizerView::LinkedList, "\"linkedList\""),
+    ] {
+        assert_eq!(serde_json::to_string(&view).unwrap(), name);
+        assert_eq!(roundtrip(&view), view);
+    }
+    let intent = Intent::ShowVisualizer {
+        view: VisualizerView::LinkedList,
+    };
+    assert_eq!(
+        serde_json::to_string(&intent).unwrap(),
+        r#"{"type":"ShowVisualizer","view":"linkedList"}"#
+    );
+    assert_eq!(roundtrip(&intent), intent);
+    let action = Action::ShowVisualizer {
+        view: VisualizerView::Selection,
+    };
+    assert_eq!(
+        serde_json::to_string(&action).unwrap(),
+        r#"{"type":"ShowVisualizer","view":"selection"}"#
+    );
+    assert_eq!(roundtrip(&action), action);
+}
+
+#[test]
 fn event_roundtrips_through_json() {
     let event = AssistantEvent::StateChanged {
         state: AssistantState::Processing,

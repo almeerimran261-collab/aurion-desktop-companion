@@ -143,7 +143,8 @@ pub fn needs_confirmation(action: &Action) -> bool {
         Action::LaunchApp { .. }
         | Action::OpenPath { .. }
         | Action::OpenUrl { .. }
-        | Action::OpenThisPc => false,
+        | Action::OpenThisPc
+        | Action::ShowVisualizer { .. } => false,
     }
 }
 

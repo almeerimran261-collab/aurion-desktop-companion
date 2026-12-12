@@ -8,7 +8,9 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
 use actions::OsAdapter;
-use contracts::{ActionResult, AssistantEvent, AssistantState, Confirmation, InstalledApp};
+use contracts::{
+    ActionResult, AssistantEvent, AssistantState, Confirmation, InstalledApp, VisualizerView,
+};
 use llm::testing::{reply, FakeProvider};
 use llm::{Exchange, KeyStatus, LlmError, LlmReply, ReplyKind};
 use milo_core::{Assistant, KnownFolders};
@@ -63,6 +65,9 @@ impl OsAdapter for MockOs {
     }
     fn open_this_pc(&self) -> io::Result<()> {
         self.record("open_this_pc".to_string())
+    }
+    fn show_visualizer(&self, view: VisualizerView) -> io::Result<()> {
+        self.record(format!("show_visualizer {view:?}"))
     }
 }
 
@@ -314,6 +319,42 @@ fn built_in_commands_are_never_asked() {
         .all(|line| line["source"] == "rules"));
     // Only the command that ran is marked as run at once.
     assert_eq!(decisions(&f), ["auto", "", "", "", "", ""]);
+}
+
+#[test]
+fn a_visualizer_request_is_never_asked_but_a_sentence_only_containing_its_words_is() {
+    let f = fixture(answers(&["I can't open files by description."]));
+    let key_reads = Arc::new(AtomicUsize::new(0));
+    let reads = Arc::clone(&key_reads);
+    f.provider.on_key_status(move || {
+        reads.fetch_add(1, Ordering::SeqCst);
+    });
+
+    for text in ["open the visualizer", "show me a linked list"] {
+        let result = f.assistant.submit(text);
+        assert!(
+            matches!(result, ActionResult::Ok { .. }),
+            "{text}: {result:?}"
+        );
+    }
+    assert!(f.provider.requests().is_empty());
+    assert_eq!(key_reads.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        os_calls(&f),
+        ["show_visualizer Bubble", "show_visualizer LinkedList"]
+    );
+
+    // Not a visualizer request: it goes to the model as before.
+    let result = f.assistant.submit("show me the linked list file");
+    assert_eq!(result, answered("I can't open files by description."));
+    let requests = f.provider.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].sentence, "show me the linked list file");
+    let sources: Vec<_> = audit_lines(&f.audit_path)
+        .iter()
+        .map(|line| line["source"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(sources, ["rules", "rules", "cloud"]);
 }
 
 #[test]

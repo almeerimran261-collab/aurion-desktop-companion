@@ -66,6 +66,8 @@ pub fn run() {
             commands::get_visualizer_view
         ])
         .setup(|app| {
+            // Setup runs on the main thread; the visualizer must never wait on it.
+            visualizer::remember_main_thread();
             tray::setup(app)?;
 
             // Started by Windows: stay in the tray. The summon key, tray click and
@@ -113,9 +115,11 @@ pub fn run() {
             let visualizer_handle = app.handle().clone();
             let mut assistant = Assistant::new(
                 settings::build_config(&snapshot.settings),
+                // Actions run on worker threads (submit and answers on blocking threads,
+                // voice on its transcription thread, with no lock held), so `show` may wait
+                // there for the window; on the main thread it would not wait.
                 Box::new(visualizer::AppAdapter::new(WindowsAdapter, move |view| {
-                    visualizer::open(&visualizer_handle, view);
-                    Ok(())
+                    visualizer::show(&visualizer_handle, view)
                 })),
                 AuditLog::new(audit_path),
                 Box::new(move |event| {

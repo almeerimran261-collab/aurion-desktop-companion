@@ -23,7 +23,10 @@ pub fn setup(app: &tauri::App) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id.as_ref() {
             SHOW_ID => show_window(app),
             SETTINGS_ID => crate::commands::open_settings_window(app),
-            VISUALIZER_ID => crate::visualizer::open(app, contracts::VisualizerView::Bubble),
+            // On the main thread: never wait for the outcome (the worker needs this thread).
+            VISUALIZER_ID => {
+                let _ = crate::visualizer::open(app, contracts::VisualizerView::Bubble);
+            }
             QUIT_ID => app.exit(0),
             _ => {}
         })

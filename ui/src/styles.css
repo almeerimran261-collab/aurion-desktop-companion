@@ -205,9 +205,14 @@ button:disabled { cursor: default; opacity: 0.5; }
   display: flex;
   flex-direction: column;
   gap: 12px;
-  min-height: 100vh;
+  /* Exactly the window: only the stage gives way (and scrolls), so the step sentence and
+     the controls stay in view at 640x480, with the inputs wrapped and an error shown. */
+  height: 100vh;
+  /* Scrolls only if even the smallest stage does not fit. */
+  overflow: auto;
   padding: 16px;
 }
+.visualizer > * { flex: none; }
 .tabs,
 .inputs,
 .player-controls { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -222,8 +227,9 @@ button:disabled { cursor: default; opacity: 0.5; }
 .inputs select { color: var(--fg); font-size: 1rem; }
 .inputs input[inputmode="numeric"] { width: 6em; }
 .inputs .inputs-wide { flex: 1; min-width: 200px; }
-.visualizer .player { flex: 1; display: flex; flex-direction: column; gap: 12px; }
-.stage { flex: 1; min-height: 260px; display: flex; flex-direction: column; }
+.visualizer > .player { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
+.player > * { flex: none; }
+.player > .stage { flex: 1 1 0; min-height: 80px; overflow: auto; display: flex; flex-direction: column; }
 .step-message { margin: 0; min-height: 2.8em; font-size: 1.1rem; }
 .player-controls { align-items: center; }
 .player-controls label { display: flex; align-items: center; gap: 6px; }
@@ -290,7 +296,8 @@ button:disabled { cursor: default; opacity: 0.5; }
   text-align: center;
   font-weight: 600;
 }
-.node-current .node-box { border: 4px solid var(--accent); }
+/* Same box size as the other nodes (no jump): the border changes colour, an outline thickens it. */
+.node-current .node-box { border-color: var(--accent); outline: 2px solid var(--accent); }
 .node-tag,
 .node-mark { font-size: 0.75rem; color: var(--muted); }
 .node-mark { min-height: 1.4em; font-weight: 600; color: var(--fg); }

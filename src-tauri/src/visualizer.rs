@@ -6,7 +6,10 @@
 
 use std::io;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::{Mutex, OnceLock};
+use std::thread::ThreadId;
+use std::time::Duration;
 
 use actions::OsAdapter;
 use contracts::VisualizerView;
@@ -80,45 +83,112 @@ pub fn steps(view: VisualizerView, window_exists: bool) -> Vec<Step> {
     }
 }
 
+/// Run `steps` in order with `apply`, stopping at the first failure. A refused focus is not a
+/// failure: Windows may decline to hand over the foreground, and the window is still shown.
+pub fn run_steps(
+    steps: &[Step],
+    mut apply: impl FnMut(Step) -> Result<(), String>,
+) -> Result<(), String> {
+    for &step in steps {
+        match apply(step) {
+            Err(_) if step == Step::Focus => {}
+            other => other?,
+        }
+    }
+    Ok(())
+}
+
+/// How long a request from the assistant waits to hear whether the window opened. Building
+/// the window waits for the main thread, which can take a while the first time.
+pub const OPEN_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The thread that runs the event loop, recorded at start-up.
+static MAIN_THREAD: OnceLock<ThreadId> = OnceLock::new();
+
+/// Call once from `setup`, which runs on the main thread.
+pub fn remember_main_thread() {
+    let _ = MAIN_THREAD.set(std::thread::current().id());
+}
+
+/// Whether a caller on `current` may wait for the worker. Never on the main thread: the
+/// worker needs it to build and show the window. If the main thread is unknown, don't wait.
+pub fn may_wait(current: ThreadId, main: Option<ThreadId>) -> bool {
+    main.is_some_and(|main| main != current)
+}
+
+/// The worker's answer, or an error if it failed, vanished or took longer than `timeout`.
+pub fn wait_for(outcome: &Receiver<Result<(), String>>, timeout: Duration) -> io::Result<()> {
+    match outcome.recv_timeout(timeout) {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(reason)) => Err(io::Error::other(reason)),
+        Err(RecvTimeoutError::Timeout) => Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "the window took too long to open",
+        )),
+        Err(RecvTimeoutError::Disconnected) => {
+            Err(io::Error::other("the window could not be opened"))
+        }
+    }
+}
+
+/// `open`, then wait (at most `OPEN_TIMEOUT`) for whether the window was built or shown.
+/// For the assistant, which runs actions on worker threads. On the main thread it does not
+/// wait, since the worker needs that thread; it then reports the request as accepted.
+pub fn show(app: &AppHandle, view: VisualizerView) -> io::Result<()> {
+    let outcome = open(app, view);
+    if may_wait(std::thread::current().id(), MAIN_THREAD.get().copied()) {
+        wait_for(&outcome, OPEN_TIMEOUT)
+    } else {
+        Ok(())
+    }
+}
+
 /// Open the visualizer on `view`, or switch the open one to it and bring it to the front.
-/// Closing it destroys it (Tauri's default); the next call creates it again.
+/// Closing it destroys it (Tauri's default); the next call creates it again. The returned
+/// channel receives whether that worked; it may be dropped (the tray does not wait).
 ///
 /// The view is stored at once, so a window still loading reads the newest one. Everything
 /// else happens on a worker thread: on Windows, building a window from a synchronous command
-/// or an event handler (the tray menu) deadlocks (wry issue 583), and the caller may be the
-/// assistant in the middle of a command.
-pub fn open(app: &AppHandle, view: VisualizerView) {
+/// or an event handler (the tray menu) deadlocks (wry issue 583).
+pub fn open(app: &AppHandle, view: VisualizerView) -> Receiver<Result<(), String>> {
     if let Some(requested) = app.try_state::<Requested>() {
         requested.set(view);
     }
+    let (tx, rx) = mpsc::channel();
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         // Requests can overtake each other; the newest stored view is the one to show.
-        let view = app.try_state::<Requested>().map_or(view, |r| r.get());
+        let view = newest(&app, view);
         let window = app.get_webview_window(window_spec().label);
-        run(&app, window.as_ref(), steps(view, window.is_some()));
+        let result = run(&app, window.as_ref(), &steps(view, window.is_some()));
+        if let Err(reason) = &result {
+            eprintln!("milo: could not show the visualizer: {reason}");
+        }
+        // Nobody may be waiting (the tray, or a request that timed out).
+        let _ = tx.send(result);
     });
+    rx
 }
 
-fn run(app: &AppHandle, window: Option<&WebviewWindow>, steps: Vec<Step>) {
-    for step in steps {
-        // A failed step is not fatal: the next request tries again.
-        let _ = match (step, window) {
-            (Step::Emit(view), _) => app.emit_to(window_spec().label, VIEW_EVENT, view),
-            (Step::Unminimize, Some(window)) => window.unminimize(),
-            (Step::Show, Some(window)) => window.show(),
-            // Best effort: Windows may refuse to hand over the foreground.
-            (Step::Focus, Some(window)) => window.set_focus(),
-            (Step::Build, _) => {
-                build(app);
-                Ok(())
-            }
-            (_, None) => Ok(()),
-        };
-    }
+fn newest(app: &AppHandle, fallback: VisualizerView) -> VisualizerView {
+    app.try_state::<Requested>().map_or(fallback, |r| r.get())
 }
 
-fn build(app: &AppHandle) {
+fn run(app: &AppHandle, window: Option<&WebviewWindow>, steps: &[Step]) -> Result<(), String> {
+    let missing = || Err("the window is gone".to_string());
+    run_steps(steps, |step| match (step, window) {
+        (Step::Emit(view), _) => app
+            .emit_to(window_spec().label, VIEW_EVENT, view)
+            .map_err(|err| err.to_string()),
+        (Step::Unminimize, Some(window)) => window.unminimize().map_err(|err| err.to_string()),
+        (Step::Show, Some(window)) => window.show().map_err(|err| err.to_string()),
+        (Step::Focus, Some(window)) => window.set_focus().map_err(|err| err.to_string()),
+        (Step::Build, _) => build(app),
+        (_, None) => missing(),
+    })
+}
+
+fn build(app: &AppHandle) -> Result<(), String> {
     let spec = window_spec();
     let built = tauri::WebviewWindowBuilder::new(
         app,
@@ -135,17 +205,17 @@ fn build(app: &AppHandle) {
     .build();
     match built {
         Ok(window) => {
+            // Best effort, as in `run_steps`.
             let _ = window.set_focus();
+            Ok(())
         }
         Err(err) => match app.get_webview_window(spec.label) {
             // Another request built it in the meantime: switch that one to the newest view.
             Some(window) => {
-                let view = app
-                    .try_state::<Requested>()
-                    .map_or_else(Default::default, |r| r.get());
-                run(app, Some(&window), steps(view, true));
+                let view = newest(app, VisualizerView::default());
+                run(app, Some(&window), &steps(view, true))
             }
-            None => eprintln!("milo: could not open the visualizer window: {err}"),
+            None => Err(err.to_string()),
         },
     }
 }
@@ -208,7 +278,94 @@ mod tests {
     use actions::OsAdapter;
     use contracts::VisualizerView;
 
-    use super::{steps, window_spec, AppAdapter, Requested, Step, WindowSpec};
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    use super::{
+        may_wait, run_steps, steps, wait_for, window_spec, AppAdapter, Requested, Step, WindowSpec,
+    };
+
+    #[test]
+    fn steps_stop_at_the_first_failure_and_report_it() {
+        let mut done = Vec::new();
+        let result = run_steps(&steps(VisualizerView::Bubble, true), |step| {
+            done.push(step);
+            if step == Step::Unminimize {
+                Err("no".into())
+            } else {
+                Ok(())
+            }
+        });
+
+        assert_eq!(result, Err("no".to_string()));
+        assert_eq!(done, [Step::Emit(VisualizerView::Bubble), Step::Unminimize]);
+    }
+
+    #[test]
+    fn a_failed_build_is_reported() {
+        let result = run_steps(&steps(VisualizerView::Bubble, false), |_| {
+            Err("no webview".into())
+        });
+        assert_eq!(result, Err("no webview".to_string()));
+    }
+
+    #[test]
+    fn a_refused_focus_still_counts_as_shown() {
+        let result = run_steps(&steps(VisualizerView::Bubble, true), |step| {
+            if step == Step::Focus {
+                Err("foreground refused".into())
+            } else {
+                Ok(())
+            }
+        });
+        assert_eq!(result, Ok(()));
+    }
+
+    #[test]
+    fn the_workers_answer_is_passed_on() {
+        let (tx, rx) = mpsc::channel();
+        tx.send(Ok(())).unwrap();
+        assert!(wait_for(&rx, Duration::from_secs(5)).is_ok());
+
+        let (tx, rx) = mpsc::channel();
+        tx.send(Err("could not build".into())).unwrap();
+        assert_eq!(
+            wait_for(&rx, Duration::from_secs(5))
+                .unwrap_err()
+                .to_string(),
+            "could not build"
+        );
+    }
+
+    #[test]
+    fn a_worker_that_never_answers_is_a_failure_after_the_timeout() {
+        let (_tx, rx) = mpsc::channel::<Result<(), String>>();
+        let started = Instant::now();
+
+        let error = wait_for(&rx, Duration::from_millis(50)).unwrap_err();
+
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert!(started.elapsed() >= Duration::from_millis(50));
+    }
+
+    #[test]
+    fn a_worker_that_vanished_is_a_failure_at_once() {
+        let (tx, rx) = mpsc::channel::<Result<(), String>>();
+        drop(tx);
+        assert!(wait_for(&rx, Duration::from_secs(5)).is_err());
+    }
+
+    #[test]
+    fn the_main_thread_never_waits_for_the_worker() {
+        let main = std::thread::current().id();
+        let other = std::thread::spawn(|| std::thread::current().id())
+            .join()
+            .unwrap();
+
+        assert!(!may_wait(main, Some(main)));
+        assert!(may_wait(other, Some(main)));
+        assert!(!may_wait(other, None));
+    }
 
     #[test]
     fn the_window_is_a_normal_resizable_window() {
